@@ -44,6 +44,23 @@ class GeometryTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_unicode_image_and_mask_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "영상 자료"
+            (root / "masks").mkdir(parents=True)
+            frame = root / "카메라 01.png"
+            image = np.full((48, 64, 3), (40, 90, 180), dtype=np.uint8)
+            mask = np.full((48, 64), 7, dtype=np.uint8)
+            frame.write_bytes(cv2.imencode(".png", image)[1].tobytes())
+            (root / "masks" / frame.name).write_bytes(cv2.imencode(".png", mask)[1].tobytes())
+
+            for selected in (root, frame):
+                with self.subTest(selected=selected):
+                    source = FileSource(selected)
+                    np.testing.assert_array_equal(source.read(0), image)
+                    actual_mask, _ = source.semantic_mask(0)
+                    np.testing.assert_array_equal(actual_mask, mask)
+
     def test_kitti_color_camera_labels_and_times(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary); (root/"image_2").mkdir(); (root/"label_2").mkdir()

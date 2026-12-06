@@ -12,6 +12,14 @@ import numpy as np
 C = np.array([[0.,0.,1.],[-1.,0.,0.],[0.,-1.,0.]])
 EDGES = [(0,1),(1,2),(2,3),(3,0),(4,5),(5,6),(6,7),(7,4),(0,4),(1,5),(2,6),(3,7)]
 
+def read_image(path, flags=cv2.IMREAD_COLOR):
+    """Decode image bytes using Python's Unicode-aware filesystem access."""
+    try:
+        encoded = Path(path).read_bytes()
+    except OSError:
+        return None
+    return cv2.imdecode(np.frombuffer(encoded, dtype=np.uint8), flags) if encoded else None
+
 def corners(box):
     local = np.array([[1,1,-1],[1,-1,-1],[-1,-1,-1],[-1,1,-1],
                       [1,1,1],[1,-1,1],[-1,-1,1],[-1,1,1]],float)*np.asarray(box["size"])/2
@@ -295,7 +303,7 @@ class FileSource:
         for folder in [directory,directory.parent]:
             classes=folder/"classes.json"
             if classes.is_file():
-                catalog=json.loads(classes.read_text())
+                catalog=json.loads(classes.read_bytes())
                 entries=catalog.get("classes",[]) if isinstance(catalog,dict) else catalog
                 if not isinstance(entries,list):
                     raise ValueError("Semantic classes.json must contain a classes list")
@@ -314,7 +322,7 @@ class FileSource:
             return self._adapter.set_calibration(path)
         if self.per_image_calibration is not None:
             raise ValueError("KITTI Object calibration is bound to each image stem; use its calib/<stem>.txt")
-        data=json.loads(Path(path).read_text()); k=np.asarray(data["K"],float)
+        data=json.loads(Path(path).read_bytes()); k=np.asarray(data["K"],float)
         if k.shape!=(3,3) or not np.isfinite(k).all() or min(k[0,0],k[1,1])<=0 or not np.allclose(k[2],[0,0,1],atol=1e-9):
             raise ValueError("K must be a finite 3x3 pinhole camera matrix")
         if data.get("width",self.width)!=self.width or data.get("height",self.height)!=self.height:
@@ -424,7 +432,7 @@ class FileSource:
             if not ok: raise ValueError(f"Cannot decode frame {i}")
             self._next_video_index=i+1
         else:
-            image=cv2.imread(str(self.paths[i]))
+            image=read_image(self.paths[i])
             if image is None: raise ValueError(f"Cannot decode {self.paths[i].name}")
         if not self.independent_images and image.shape[:2] != (getattr(self,"height",image.shape[0]),getattr(self,"width",image.shape[1])):
             raise ValueError("Camera frame size changed within the recording")
@@ -469,7 +477,7 @@ class FileSource:
         path=self.masks/(self.paths[i].stem+".png")
         if not path.is_file():
             return None,{"source":None,"kind":"ground_truth","error":"No imported semantic mask for this camera frame"}
-        mask=cv2.imread(str(path),cv2.IMREAD_UNCHANGED)
+        mask=read_image(path,cv2.IMREAD_UNCHANGED)
         if mask is None or mask.ndim!=2 or mask.shape!=(self.height,self.width):
             return None,{"source":"provided_mask_annotation","kind":"ground_truth",
                          "error":"Imported masks must be single-channel class IDs matching camera dimensions"}

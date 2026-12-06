@@ -143,7 +143,7 @@ studio::DatasetDownloadOptions FastOptions() {
 
 void ProgressCompletionAndDuplicateStart() {
   Workspace workspace;
-  DatasetDownload download(workspace.root, STUDIO_PYTHON, FastOptions());
+  DatasetDownload download(workspace.root, fs::u8path(STUDIO_PYTHON), FastOptions());
   Require(download.Get().phase == "idle", "New service is not idle");
   const auto start = Clock::now();
   Require(download.Start("success", workspace.cache, 100), "Cannot start fake download");
@@ -173,7 +173,7 @@ void ProgressCompletionAndDuplicateStart() {
 
 void FailureAndRecovery() {
   Workspace workspace;
-  DatasetDownload download(workspace.root, STUDIO_PYTHON, FastOptions());
+  DatasetDownload download(workspace.root, fs::u8path(STUDIO_PYTHON), FastOptions());
   for (const auto* id : {"malformed", "oversized", "error", "exit_early", "negative", "wrong_id", "bad_path"
 #ifdef _WIN32
                         , "descendant_lock"
@@ -207,7 +207,7 @@ void FailureAndRecovery() {
 
 void CooperativeAndForcedCancellation() {
   Workspace workspace;
-  DatasetDownload download(workspace.root, STUDIO_PYTHON, FastOptions());
+  DatasetDownload download(workspace.root, fs::u8path(STUDIO_PYTHON), FastOptions());
   for (const auto* id : {"wait", "silent"}) {
     Require(download.Start(id, workspace.cache, 100), "Cannot start cancellation case");
     Await(download, [](const auto& s) { return s.files_done == 1; }, "No cancellable progress");
@@ -233,7 +233,7 @@ void ForeignLockTimeoutAndClose() {
   Workspace workspace;
   auto options = FastOptions();
   options.idle_timeout = std::chrono::milliseconds(150);
-  DatasetDownload download(workspace.root, STUDIO_PYTHON, options);
+  DatasetDownload download(workspace.root, fs::u8path(STUDIO_PYTHON), options);
   Require(download.Start("foreign_lock", workspace.cache, 100), "Cannot test foreign lock");
   const auto failed = Await(download, [](const auto& s) { return !s.active; }, "Foreign lock not reported");
   Require(failed.phase == "error" && fs::exists(workspace.cache / "dataset-download.lock"),
@@ -249,7 +249,7 @@ void ForeignLockTimeoutAndClose() {
           "Timed-out child left its lock" + LockDiagnostic(workspace.cache));
   const auto before = Clock::now();
   {
-    DatasetDownload closing(workspace.root, STUDIO_PYTHON, FastOptions());
+    DatasetDownload closing(workspace.root, fs::u8path(STUDIO_PYTHON), FastOptions());
     Require(closing.Start("silent", workspace.cache, 100), "Cannot start closing case");
     Await(closing, [](const auto& s) { return s.files_done == 1; }, "No closing case progress");
   }

@@ -71,7 +71,7 @@ class Budget:
         if not isinstance(limit,int) or isinstance(limit,bool) or not 0 < limit <= MAX_LIMIT:
             raise ValueError(f"Byte budget must be an integer in 1..{MAX_LIMIT}")
         self.path, self.limit = Path(path), limit
-        self.data = json.loads(self.path.read_text()) if self.path.exists() else {
+        self.data = json.loads(self.path.read_bytes()) if self.path.exists() else {
             "schema_version": 1, "body_bytes": 0, "requests": []}
         if (self.data["body_bytes"] < 0 or
                 sum(item["received"] for item in self.data["requests"]) != self.data["body_bytes"]):
@@ -274,9 +274,9 @@ def extract_zip(remote, info, root, name):
 
 
 def load_catalog():
-    catalog=json.loads((PROJECT_ROOT/"config/datasets.json").read_text())
+    catalog=json.loads((PROJECT_ROOT/"config/datasets.json").read_bytes())
     extra=PROJECT_ROOT/"config/additional_datasets.json"
-    if extra.is_file():catalog["datasets"].extend(json.loads(extra.read_text())["datasets"])
+    if extra.is_file():catalog["datasets"].extend(json.loads(extra.read_bytes())["datasets"])
     return catalog
 
 
@@ -288,7 +288,7 @@ def verified_existing(root, budget=None):
     source_path = Path(root)/"SOURCE.json"
     if not source_path.exists():
         return False
-    source = json.loads(source_path.read_text())
+    source = json.loads(source_path.read_bytes())
     files=source.get("files",[])
     for index,item in enumerate(files):
         if budget is not None:
@@ -361,7 +361,8 @@ def color_mask_to_ids(rgb, classes):
 
 def decoded_image(path):
     import cv2
-    image = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    from studio_core import read_image
+    image = read_image(path, cv2.IMREAD_UNCHANGED)
     if image is None:
         raise DownloadError(f"Image decode failed: {path}")
     return image
@@ -789,7 +790,7 @@ def fetch_dataset(dataset_id,cache=DEFAULT_CACHE,progress=None,cancel=None,max_b
                             current_file="",message="Preparing "+item["name"])
                 result=SAMPLERS[item["sampler"]](item,cache,budget)
                 if "frames" not in result:
-                    source=json.loads((Path(result["path"])/"SOURCE.json").read_text())
+                    source=json.loads((Path(result["path"])/"SOURCE.json").read_bytes())
                     result["frames"]=source.get("frame_count",len(source.get("stems",[])) or
                         source.get("sampling",{}).get("selected_rgb",0))
                 results.append(result)
@@ -824,6 +825,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     try:
         raise SystemExit(main())
     except (DownloadError, OSError, ValueError) as error:

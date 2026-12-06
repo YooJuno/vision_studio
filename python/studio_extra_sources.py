@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import cv2
 import numpy as np
+from studio_core import read_image
 
 
 def _integer(value,name):
@@ -52,7 +53,7 @@ class StereoSource:
         manifest=selected/"stereo.json" if selected.is_dir() else selected
         self.root=manifest.parent
         if manifest.stat().st_size>32_000_000:raise ValueError("Stereo manifest exceeds32MB")
-        data=json.loads(manifest.read_text())
+        data=json.loads(manifest.read_bytes())
         try:json.dumps(data,allow_nan=False)
         except (ValueError,TypeError) as error:raise ValueError("Stereo manifest contains nonfinite values") from error
         if not isinstance(data,dict) or type(data.get("schema_version")) is not int or data.get("schema_version")!=1 or data.get("type")!="stereo":
@@ -93,7 +94,7 @@ class StereoSource:
         cameras=data.get("cameras",{})
         if not isinstance(cameras,dict) or not all(isinstance(cameras.get(name),dict) for name in ["left","right"]):
             raise ValueError("Stereo manifest needs cameras.left and cameras.right calibration")
-        first=[cv2.imread(str(self.paths[0])),cv2.imread(str(self.right_paths[0]))]
+        first=[read_image(self.paths[0]),read_image(self.right_paths[0])]
         if any(image is None for image in first):raise ValueError("Cannot decode first stereo pair")
         if first[0].shape!=first[1].shape:raise ValueError("Stereo left/right images must have equal sizes")
         self.height,self.width=first[0].shape[:2]
@@ -152,7 +153,7 @@ class StereoSource:
             raise ValueError("Frame outside stereo source")
         hit=self._cached_index==index and self._cached_pair is not None
         if not hit:
-            images=[cv2.imread(str(self.paths[index])),cv2.imread(str(self.right_paths[index]))]
+            images=[read_image(self.paths[index]),read_image(self.right_paths[index])]
             if any(image is None or image.shape!=(self.height,self.width,3) for image in images):
                 raise ValueError("Stereo frame decode failed or image size changed")
             pair=tuple(cv2.remap(image,*mapping,interpolation=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)

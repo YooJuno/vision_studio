@@ -6,10 +6,11 @@
 
 ## 앱에서 실행
 
-1. **Surround view → Choose AVM example in Datasets**를 누른다.
-2. **Four-camera AVM — real fisheye calibration example**을 다운로드한다.
-3. 검증 후 열면 Surround view 탭으로 전환한다. 완료 캐시는 hash 검사 후 재사용한다.
-4. Feather, exposure gains, hard seams, coverage, rectified inputs 중에서 선택한다.
+1. **Surround view** 탭을 연다.
+2. 처음이면 **Download and open AVM example**, 이미 받았으면 **Open AVM example**을 누른다.
+3. 네 카메라 영상과 조감도가 같은 탭에 나타난다. **Stitching mode**에서 Feather, exposure gains, hard seams, coverage, rectified inputs를 선택한다.
+
+내 데이터는 **Open your own dataset**의 **Open folder...**로 불러온다. `surround.json`, 네 카메라 이미지와 보정 파일을 담은 폴더를 선택한다. macOS와 Linux에서는 그 폴더로 이동해 **Choose this folder**를 누른다. 서라운드뷰를 이미 열었다면 **Change dataset**에서 폴더를 바꿀 수 있다.
 
 ```sh
 # 앱의 다운로드·검증·자동 열기

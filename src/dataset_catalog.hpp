@@ -15,7 +15,7 @@ inline bool LocalSampleReadyAt(const std::filesystem::path&folder,const nlohmann
     if(source.contains("complete")&&!source.value("complete",false))return false;
     if(!source.contains("files")||!source.at("files").is_array()||source.at("files").empty())return false;
     for(const auto&item:source.at("files")) {
-      const auto path=std::filesystem::path(item.at("path").get<std::string>());
+      const auto path=std::filesystem::u8path(item.at("path").get<std::string>());
       if(path.empty()||path.is_absolute())return false;
       for(const auto&part:path)if(part=="..")return false;
       const auto actual=!entry.contains("sampler")&&*path.begin()==folder.filename()?folder.parent_path()/path:folder/path;

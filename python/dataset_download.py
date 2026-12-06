@@ -32,7 +32,7 @@ def run_job(dataset_id,cache,max_bytes,cancel_file,emit,fetcher=None):
         if path!=expected or not path.is_relative_to(cache):
             raise ValueError("Downloader returned an unexpected dataset directory")
         source_path=path/"SOURCE.json"
-        source=json.loads(source_path.read_text())
+        source=json.loads(source_path.read_bytes())
         if source.get("complete") is not True:
             raise ValueError("Dataset download has no completed source manifest")
         emit({**state,"type":"complete","phase":"complete","message":"Dataset verified and ready",

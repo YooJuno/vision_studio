@@ -1,13 +1,19 @@
 #include "backend.hpp"
 #include "dataset_catalog.hpp"
 #include "dataset_download.hpp"
+#include "input_file_picker.hpp"
 #include "studio_settings.hpp"
 #include "scene.hpp"
+#ifdef _WIN32
+#include "windows_file_picker.hpp"
+#endif
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
+#include <imgui_stdlib.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <csignal>
 #include <cctype>
@@ -24,7 +30,18 @@ std::vector<Json> Catalog(const std::filesystem::path&root) {
   std::vector<Json> catalog;
   for(const auto&name:{"algorithms.json","research_perception.json","research_slam.json","research_surround.json"}) {
     std::ifstream file(root/"config"/name);if(!file)continue;
-    try{Json data;file>>data;for(auto&entry:data.at("algorithms"))catalog.push_back(entry);}catch(const std::exception&){}
+    try {
+      Json data;
+      file >> data;
+      for (const auto& entry : data.at("algorithms")) {
+        const auto id = entry.value("id", "");
+        const auto previous = std::find_if(catalog.begin(), catalog.end(), [&](const Json& item) {
+          return !id.empty() && item.value("id", "") == id;
+        });
+        if (previous == catalog.end()) catalog.push_back(entry);
+        else previous->update(entry);
+      }
+    } catch (const std::exception&) {}
   }
   return catalog;
 }
@@ -136,8 +153,29 @@ void Theme() {
   s.Colors[ImGuiCol_Text]={.9f,.94f,.98f,1};
   s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};
 }
+#ifdef _WIN32
+void FitWindowToDesktop(GLFWwindow* window) {
+  auto* monitor = glfwGetPrimaryMonitor();
+  if (!monitor) return;
+  int x, y, work_width, work_height;
+  glfwGetMonitorWorkarea(monitor, &x, &y, &work_width, &work_height);
+  int left, top, right, bottom;
+  glfwGetWindowFrameSize(window, &left, &top, &right, &bottom);
+  int width, height;
+  glfwGetWindowSize(window, &width, &height);
+  const int available_width = work_width - left - right;
+  const int available_height = work_height - top - bottom;
+  if (available_width < 1 || available_height < 1) return;
+  width = std::min(width, available_width);
+  height = std::min(height, available_height);
+  glfwSetWindowSize(window, width, height);
+  glfwSetWindowPos(window, x + left + (available_width - width) / 2,
+                   y + top + (available_height - height) / 2);
+}
+#endif
 struct Ui {
   int page{},scenario{},method{},limit{100},view{},model{},detector{},avm_mode{},model_selection{},catalog_selection{},dataset_selection{},import_units{},preview_width{960};
+  int catalog_task{}, catalog_availability{}, dataset_open_page{};
   bool playing{},overlays{true},tracking{true},landmarks{true},metric{};
   bool needs_frame{};
   bool models_requested{};
@@ -149,12 +187,17 @@ struct Ui {
   Scene work_scene;
   std::uint64_t work_uploaded=~std::uint64_t(0),work_built=~std::uint64_t(0);
   int download_budget_mb{160};
-  char dataset_folder[4096]{},import_path[4096]{};
+  char dataset_folder[4096]{};
+  std::string source, import_path, camera_input_error;
+#ifndef _WIN32
+  InputFilePicker input_picker;
+#endif
   std::string settings_error;
   std::string wanted_model;
   std::filesystem::path pending_download_open;
+  int download_open_page{-1}, pending_dataset_page{};
   std::uint64_t download_revision{},remembered_generation=~std::uint64_t(0);
-  char source[2048]{},calibration[2048]{},trajectory[2048]{},filter[128]{};
+  char calibration[2048]{},trajectory[2048]{},filter[128]{};
   Camera perception_camera,odom_camera;
   Texture image;
   std::uint64_t uploaded=~std::uint64_t(0),built=~std::uint64_t(0),mesh_revision{};
@@ -182,6 +225,118 @@ struct Ui {
     pending_ticket=backend.Frame(index,overlays,View(),Model(),s.source_generation,preview_width,{{"tracker_2d",methods[tracker_2d]}});}
   void Frame(Backend&backend,const Snapshot&s){Request(backend,s,s.index);}
 };
+bool OpenCameraInput(Ui& u, Backend& backend, const Snapshot& state, std::string& path,
+                     const char* hint, bool folder_only = false) {
+  ImGui::BeginDisabled(state.busy);
+  bool submit = false;
+  bool pick_file = false;
+  if (!folder_only) {
+    pick_file = ImGui::Button("Open file...");
+    ImGui::SameLine();
+  }
+  const bool pick_folder = ImGui::Button("Open folder...");
+  if (pick_file || pick_folder) {
+    u.camera_input_error.clear();
+#ifdef _WIN32
+    try {
+      const auto selected = PickCameraInput(glfwGetCurrentContext(), pick_folder);
+      if (selected) {
+        path = selected->u8string();
+        submit = true;
+      }
+    } catch (const std::exception& error) {
+      u.camera_input_error = error.what();
+    }
+#else
+    const auto mode = folder_only ? InputFilePicker::Mode::Surround
+      : pick_folder ? InputFilePicker::Mode::Folder : InputFilePicker::Mode::File;
+    const auto current_input = Field(state.source, "input_path");
+    u.input_picker.Open(mode, path.empty() || folder_only ? current_input : path);
+#endif
+  }
+#ifndef _WIN32
+  if (const auto selected = u.input_picker.Draw()) {
+    path = selected->u8string();
+    submit = true;
+  }
+#endif
+  bool paste_path = true;
+  if (folder_only) paste_path = ImGui::TreeNode("Enter a folder path");
+  if (paste_path) {
+    ImGui::SetNextItemWidth(-1);
+    submit |= ImGui::InputTextWithHint("##CameraPath", hint, &path, ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::BeginDisabled(path.empty());
+    submit |= ImGui::Button("Open path", {-1, 0});
+    ImGui::EndDisabled();
+    if (folder_only) ImGui::TreePop();
+  }
+  ImGui::EndDisabled();
+  if (!u.camera_input_error.empty()) ImGui::TextWrapped("%s", u.camera_input_error.c_str());
+  if (!submit || path.empty()) return false;
+
+#ifdef _WIN32
+  // Explorer's Copy as path includes surrounding quotes.
+  if (path.size() >= 2 && path.front() == '"' && path.back() == '"') {
+    path = path.substr(1, path.size() - 2);
+  }
+#endif
+  if (path.empty()) return false;
+  if (folder_only) {
+    auto folder = std::filesystem::u8path(path);
+    if (folder.filename() == "surround.json") folder = folder.parent_path();
+    if (!HasSurroundManifest(folder)) {
+      u.camera_input_error = "Choose the folder that contains surround.json.";
+      return false;
+    }
+    path = folder.u8string();
+  }
+  u.camera_input_error.clear();
+  u.playing = false;
+  backend.Open(path);
+  return true;
+}
+void RefreshLocalSamples(Ui& u, const StudioSettings& settings, const std::vector<Json>& datasets) {
+  u.local_samples.clear();
+  for (const auto& entry : datasets)
+    u.local_samples.push_back(LocalSampleReadyAt(CachedDatasetPath(settings.dataset_cache, entry), entry));
+}
+
+void StartCatalogDownload(Ui& u, DatasetDownload& downloader, const StudioSettings& settings,
+                          const Json& entry, int open_page) {
+  if (downloader.Start(Field(entry, "id"), settings.dataset_cache, settings.download_max_bytes)) {
+    u.download_open_page = open_page;
+    u.settings_error.clear();
+  } else {
+    const auto download = downloader.Get();
+    u.settings_error = download.error.empty() ? "A dataset download is already running." : download.error;
+  }
+}
+
+void DrawDownloadProgress(const DatasetDownloadSnapshot& download, DatasetDownload& downloader) {
+  if (download.active) {
+    const bool cancelling = download.phase == "cancelling";
+    const float progress = download.files_total
+      ? std::clamp(float(download.files_done) / download.files_total, 0.f, 1.f)
+      : -float(ImGui::GetTime());
+    ImGui::ProgressBar(progress, {std::min(340.f, ImGui::GetContentRegionAvail().x), 0},
+                       cancelling ? "Stopping download..." : "Downloading and verifying...");
+    ImGui::BeginDisabled(cancelling);
+    if (ImGui::Button("Cancel download")) downloader.Cancel();
+    ImGui::EndDisabled();
+    return;
+  }
+  if (!download.error.empty()) {
+    const bool storage_busy = download.error.find("Another download owns") != std::string::npos;
+    ImGui::PushStyleColor(ImGuiCol_Text, {1, .48f, .43f, 1});
+    ImGui::TextWrapped("%s", storage_busy ? "Another download is using this folder. Wait, then try again."
+                                        : download.error.c_str());
+    ImGui::PopStyleColor();
+    if (storage_busy) ImGui::SetItemTooltip("%s", download.error.c_str());
+  } else if (download.cancelled) {
+    Muted("Download cancelled. Completed files can be reused.");
+  }
+}
+
 void EventFeed(const Snapshot&s) {
   ImGui::SeparatorText("ADAS events");
   if(s.frame.contains("events")&&!s.frame.at("events").empty()) {
@@ -207,12 +362,53 @@ void EventFeed(const Snapshot&s) {
     }
   }
 }
+void OdometryControls(Ui& u, Backend& backend, const Snapshot& s) {
+  ImGui::SeparatorText("Dataset odometry");
+  if (u.page == 1) {
+    Muted("Replay recorded frames and watch the trajectory build.");
+    if (ImGui::Button("Choose dataset", {-1, 0})) {
+      u.dataset_open_page = 1;
+      u.page = 4;
+    }
+  }
+  const char* methods[] = {"ORB + essential matrix", "KLT + essential matrix"};
+  ImGui::SetNextItemWidth(-1);
+  ImGui::Combo("##VO", &u.method, methods, 2);
+  Text("Frames to process");
+  ImGui::SetNextItemWidth(-1);
+  ImGui::InputInt("##FrameLimit", &u.limit);
+  const int frame_count = s.source.value("count", 0);
+  u.limit = frame_count >= 2 ? std::clamp(u.limit, 2, frame_count) : std::max(2, u.limit);
+  const bool vo_supported = s.source.value("vo_supported", true) && frame_count >= 2;
+  ImGui::BeginDisabled(s.busy || s.source.empty() || !vo_supported);
+  if (ImGui::Button("Run dataset odometry", {-1, 0})) {
+    const char* trackers[] = {"off", "iou", "kalman_iou"};
+    u.playing = false;
+    u.metric = false;
+    backend.Run(u.method ? "klt_vo" : "orb_vo", u.limit, u.View(), u.Model(), u.overlays,
+                u.preview_width, trackers[u.tracker_2d]);
+  }
+  ImGui::EndDisabled();
+  if (!s.source.empty() && !vo_supported) {
+    Muted(Field(s.source, "vo_unavailable_reason", s.source.value("independent_images", false)
+      ? "Independent images have no temporal VO sequence."
+      : frame_count < 2 ? "VO needs at least two temporal camera frames."
+      : "VO needs a supported, calibrated pinhole camera. Inspect calibration metadata."));
+  }
+  if (s.busy && s.operation == "vo") {
+    if (ImGui::Button("Cancel / save partial run", {-1, 0})) backend.Cancel();
+    if (s.total > 0) ImGui::ProgressBar(float(s.completed) / s.total, {-1, 0});
+  }
+  Muted("Monocular VO: arbitrary scale, no loop closure.");
+}
+
 void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
+  const bool odometry_page = u.page == 1;
+  if (odometry_page) OdometryControls(u, backend, s);
   ImGui::SeparatorText("Camera data");
-  Muted("Drop a video or image folder into this window.");
-  ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##Source","Video / KITTI / EuRoC / TUM RGB-D",u.source,sizeof(u.source));
+  Muted("You can also drop an image, video or dataset folder here.");
+  OpenCameraInput(u, backend, s, u.source, "Paste a file or folder path");
   ImGui::BeginDisabled(s.busy);
-  if(ImGui::Button("Open camera data",{-1,0})&&u.source[0]){u.playing=false;backend.Open(u.source);}
   const char*scenarios[]={"Road geometry","Lead vehicle departure","Rear vehicle approach"};
   ImGui::SetNextItemWidth(-1);
   if(ImGui::Combo("##Scenario",&u.scenario,scenarios,3)) {
@@ -288,24 +484,7 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
     else if(det.value("cache_hit",false))Muted("Detection: cached predictions");
     else ImGui::Text("Detector compute: %.1f ms",det.value("processing_ms",0.));
   }
-  ImGui::SeparatorText("Ordered VO experiment");
-  const char*methods[]={"ORB + essential matrix","KLT + essential matrix"};
-  ImGui::SetNextItemWidth(-1);ImGui::Combo("##VO",&u.method,methods,2);
-  Text("Frames to process");ImGui::SetNextItemWidth(-1);ImGui::InputInt("##FrameLimit",&u.limit);
-  u.limit=std::clamp(u.limit,2,std::max(2,s.source.value("count",100)));
-  const bool vo_supported=s.source.value("vo_supported",true)&&s.source.value("count",0)>=2;
-  ImGui::BeginDisabled(s.busy||s.source.empty()||!vo_supported);
-  if(ImGui::Button("Run ordered sequence",{-1,0})) {
-    const char*trackers[]={"off","iou","kalman_iou"};
-    u.playing=false;backend.Run(u.method?"klt_vo":"orb_vo",u.limit,u.View(),u.Model(),u.overlays,u.preview_width,trackers[u.tracker_2d]);
-  }
-  ImGui::EndDisabled();
-  if(!s.source.empty()&&!vo_supported)Muted(Field(s.source,"vo_unavailable_reason",s.source.value("independent_images",false)?
-    "Independent images have no temporal VO sequence.":s.source.value("count",0)<2?
-    "VO needs at least two temporal camera frames.":"VO needs a supported, calibrated pinhole camera. Inspect calibration metadata."));
-  if(s.busy&&s.operation=="vo"&&ImGui::Button("Cancel / save partial run",{-1,0}))backend.Cancel();
-  if(s.busy&&s.operation=="vo"&&s.total>0)ImGui::ProgressBar(float(s.completed)/s.total,{-1,0});
-  Muted("Monocular VO: arbitrary scale, no loop closure.");
+  if (!odometry_page) OdometryControls(u, backend, s);
   if(ImGui::CollapsingHeader("Calibration / trajectory import")) {
     ImGui::TextWrapped("%s",("Intrinsics: "+Field(s.source,"calibration_source")).c_str());
     ImGui::TextWrapped("%s",("Clock: "+Field(s.source,"timing_source")).c_str());
@@ -321,7 +500,7 @@ void CameraPanel(Ui&u,const Snapshot&s) {
   ImGui::Text("CAMERA  /  %s",Field(s.frame,"camera_view","front").c_str());
   ImGui::SameLine();Muted(Field(s.frame,"view","rgb")=="segmentation"?"segmentation":
     Field(s.frame,"view","rgb")=="detection"?"2D model predictions":Field(s.frame,"view","rgb"));
-  auto size=ImGui::GetContentRegionAvail();float width=size.x;
+  const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
   if(u.image.handle)ImGui::Image(ImTextureID(u.image.handle),{width,width*float(u.image.height)/u.image.width});
   else {ImGui::Dummy({width,width*.5625f});Muted("Waiting for the camera worker...");}
   if(s.source.value("independent_images",false))ImGui::Text("Sample %04d  |  independent still image",s.index);
@@ -446,58 +625,119 @@ void ScenePanel(Ui&u,const Snapshot&s,Renderer&renderer) {
     !s.frame.contains("boxes")||s.frame.at("boxes").empty()?"No 3D annotations in this input; grid is a reference plane.":
     "Metric annotations in camera FLU; grid is a reference plane.");
 }
-void SurroundPanel(Ui&u,Backend&backend,const Snapshot&s,const std::vector<Json>&datasets) {
-  ImGui::SeparatorText("SURROUND VIEW / FOUR-CAMERA AVM");
+void SurroundPanel(Ui& u, Backend& backend, const Snapshot& s, const StudioSettings& settings,
+                   DatasetDownload& downloader, const DatasetDownloadSnapshot& download,
+                   const std::vector<Json>& datasets) {
+  ImGui::SeparatorText("Surround view");
   const bool available=Field(s.source,"dataset_format")=="surround_avm";
   if(!available) {
-    Text("Open a calibrated front / back / left / right camera group.");
-    Muted("The downloadable AVM example contains four real fisheye images and their original ground calibration.");
-    if(ImGui::Button("Choose AVM example in Datasets")) {
-      for(std::size_t i=0;i<datasets.size();++i)if(Field(datasets[i],"id")=="surround_avm_example")u.dataset_selection=int(i);
-      u.page=4;
+    const auto example = std::find_if(datasets.begin(), datasets.end(), [](const Json& entry) {
+      return Field(entry, "id") == "surround_avm_example";
+    });
+    const float available_width = ImGui::GetContentRegionAvail().x;
+    const bool side_by_side = available_width >= 850.f;
+    const float panel_width = std::min(500.f, side_by_side
+      ? (available_width - ImGui::GetStyle().ItemSpacing.x) * .5f : available_width);
+    constexpr auto card = ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY;
+    ImGui::BeginChild("SurroundExample", {panel_width, 0}, card);
+    ImGui::SeparatorText("Try an example");
+    Text("Four cameras, one overhead view");
+    Muted("Front, rear, left and right fisheye images with calibration. About 5.5 MB.");
+    if (example != datasets.end()) {
+      if (u.local_samples.size() != datasets.size()) RefreshLocalSamples(u, settings, datasets);
+      const auto index = static_cast<std::size_t>(example - datasets.begin());
+      const auto example_path = CachedDatasetPath(settings.dataset_cache, *example);
+      const bool cached = u.local_samples[index];
+      ImGui::BeginDisabled(s.busy || (!cached && download.active));
+      ImGui::PushStyleColor(ImGuiCol_Button, {.12f, .32f, .4f, 1});
+      const float action_width = std::min(260.f, ImGui::GetContentRegionAvail().x);
+      if (ImGui::Button(cached ? "Open AVM example" : "Download and open AVM example", {action_width, 0})) {
+        if (cached && LocalSampleReadyAt(example_path, *example)) {
+          u.playing = false;
+          backend.Open(example_path.u8string());
+        } else {
+          u.local_samples[index] = false;
+          StartCatalogDownload(u, downloader, settings, *example, 6);
+        }
+      }
+      ImGui::PopStyleColor();
+      ImGui::EndDisabled();
+    } else {
+      Muted("The AVM example is unavailable in this dataset catalog.");
     }
-    ImGui::InputTextWithHint("##AVMInput","Folder containing surround.json",u.source,sizeof(u.source));
-    ImGui::BeginDisabled(s.busy);
-    if(ImGui::Button("Open AVM folder")&&u.source[0])backend.Open(u.source);
-    ImGui::EndDisabled();
+    if (download.active || download.dataset_id == "surround_avm_example") DrawDownloadProgress(download, downloader);
+    if (s.busy && s.operation == "open") Muted("Opening camera input...");
+    if (!u.settings_error.empty()) Muted(u.settings_error);
+
+    ImGui::EndChild();
+    if (side_by_side) ImGui::SameLine();
+    ImGui::BeginChild("SurroundLocal", {panel_width, 0}, card);
+    ImGui::SeparatorText("Open your own dataset");
+    Muted("Choose the folder that contains surround.json, its camera images and calibration files.");
+    OpenCameraInput(u, backend, s, u.source, "Folder containing surround.json", true);
+    ImGui::EndChild();
     return;
   }
   if(!ImGui::BeginTable("SurroundWorkspace",2,ImGuiTableFlags_Resizable))return;
   ImGui::TableSetupColumn("Settings",ImGuiTableColumnFlags_WidthFixed,270);
   ImGui::TableSetupColumn("AVM",ImGuiTableColumnFlags_WidthStretch);
   ImGui::TableNextColumn();ImGui::BeginChild("SurroundControls",{0,0},true);
-  Text("Ground-plane stitching");
+  Text("Stitching mode");
   const char*modes[]={"Feather blend","Feather + exposure gains","Hard seams (baseline)","Coverage diagnostic","Rectified inputs + AVM"};
   ImGui::BeginDisabled(s.busy);
   ImGui::SetNextItemWidth(-1);
   if(ImGui::Combo("##AVMMode",&u.avm_mode,modes,5)){u.view=3;u.Frame(backend,s);}
-  const char*resolutions[]={"Preview: 960 px","Preview: 1280 px","Preview: 1920 px"};
-  int resolution=u.preview_width<=960?0:u.preview_width<=1280?1:2;
-  ImGui::SetNextItemWidth(-1);
-  if(ImGui::Combo("##AVMResolution",&resolution,resolutions,3)){u.preview_width=resolution==0?960:resolution==1?1280:1920;u.view=3;u.Frame(backend,s);}
-  if(ImGui::Button("Reload images / calibration",{-1,0})){u.playing=false;backend.Open(Field(s.source,"input_path"));}
-  if(ImGui::Button("Datasets",{-1,0}))u.page=4;
   ImGui::EndDisabled();
-  ImGui::SeparatorText("Input and geometry");
-  ImGui::Text("4 cameras | %d frame groups",s.source.value("count",0));
-  Muted(Field(s.source,"name"));
-  Muted(Field(s.source,"input_path"));
-  Muted("Flat-ground projection. Canvas units: pixels.");
-  Muted("The EGO rectangle marks unobserved vehicle space. No metric depth is estimated.");
-  const auto info=s.frame.value("surround",Json::object());
-  if(info.value("synchronization_verified",false)) {
-    Muted("Recorded per-camera group times");
-    ImGui::Text("Group skew: %.3f ms",info.value("skew_ns",std::int64_t(0))/1e6);
-    Muted("Clock: "+Field(info,"clock_domain"));
-  } else ImGui::TextWrapped("Example still group: original capture times and synchronization are unverified.");
-  if(info.contains("timestamps_ns")&&info.at("timestamps_ns").is_object())for(auto it=info.at("timestamps_ns").begin();it!=info.at("timestamps_ns").end();++it)
-    ImGui::TextWrapped("%s: %s ns",it.key().c_str(),it.value().dump().c_str());
-  if(info.contains("exposure_gains")) {
-    ImGui::SeparatorText("Exposure gains");
-    for(auto it=info.at("exposure_gains").begin();it!=info.at("exposure_gains").end();++it)
-      ImGui::Text("%s: %.3f",it.key().c_str(),it.value().get<double>());
-  }
   if(u.avm_mode==3)Muted("Coverage: dark = unobserved, green = one camera, blue = two cameras.");
+  ImGui::SeparatorText("Current dataset");
+  ImGui::Text("4 cameras | %d image sets",s.source.value("count",0));
+  Muted(Field(s.source,"name"));
+  if (ImGui::CollapsingHeader("Change dataset")) {
+    Muted("Choose another folder that contains surround.json.");
+    OpenCameraInput(u, backend, s, u.source, "Folder containing surround.json", true);
+    if (ImGui::Button("Browse sample datasets", {-1, 0})) {
+      u.dataset_open_page = 0;
+      u.page = 4;
+    }
+  }
+  const auto info=s.frame.value("surround",Json::object());
+  if(ImGui::CollapsingHeader("Calibration and preview")) {
+    ImGui::BeginDisabled(s.busy);
+    const char* resolutions[] = {"Preview: 960 px", "Preview: 1280 px", "Preview: 1920 px"};
+    int resolution = u.preview_width <= 960 ? 0 : u.preview_width <= 1280 ? 1 : 2;
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::Combo("##AVMResolution", &resolution, resolutions, 3)) {
+      u.preview_width = resolution == 0 ? 960 : resolution == 1 ? 1280 : 1920;
+      u.view = 3;
+      u.Frame(backend, s);
+    }
+    if (ImGui::Button("Reload images / calibration", {-1, 0})) {
+      u.playing = false;
+      backend.Open(Field(s.source, "input_path"));
+    }
+    ImGui::EndDisabled();
+    Muted(Field(s.source, "input_path"));
+    Muted("Flat-ground projection. Canvas units: pixels.");
+    Muted("The EGO rectangle marks unobserved vehicle space.");
+    if (info.value("synchronization_verified", false)) {
+      Muted("Recorded per-camera group times");
+      ImGui::Text("Group skew: %.3f ms", info.value("skew_ns", std::int64_t(0)) / 1e6);
+      Muted("Clock: " + Field(info, "clock_domain"));
+    } else {
+      Muted("Example still group: original capture times and synchronization are unverified.");
+    }
+    if (info.contains("timestamps_ns") && info.at("timestamps_ns").is_object()) {
+      const auto& stamps = info.at("timestamps_ns");
+      for (auto it = stamps.begin(); it != stamps.end(); ++it)
+        ImGui::TextWrapped("%s: %s ns", it.key().c_str(), it.value().dump().c_str());
+    }
+    if (info.contains("exposure_gains")) {
+      ImGui::SeparatorText("Exposure gains");
+      const auto& gains = info.at("exposure_gains");
+      for (auto it = gains.begin(); it != gains.end(); ++it)
+        ImGui::Text("%s: %.3f", it.key().c_str(), it.value().get<double>());
+    }
+  }
   if(s.frame.contains("performance")&&ImGui::CollapsingHeader("Processing details")) {
     const auto&p=s.frame.at("performance");
     ImGui::Text("Worker: %.2f ms",p.value("worker_total_ms",0.));
@@ -600,36 +840,206 @@ void WorkbenchPanel(Ui&u,Backend&backend,const Snapshot&s,Renderer&renderer) {
   else Muted("Choose a scene, RGB-D dataset or generated grid example.");
   ImGui::EndChild();ImGui::EndTable();
 }
-void Research(Ui&u,const std::vector<Json>&catalog) {
-  ImGui::InputTextWithHint("##ResearchFilter","Filter: segmentation, SLAM, depth, tracking...",u.filter,sizeof(u.filter));
-  ImGui::Text("%zu algorithm / research entries",catalog.size());
-  if(ImGui::BeginTable("ResearchColumns",2,ImGuiTableFlags_Resizable)) {
-    ImGui::TableSetupColumn("Catalog",ImGuiTableColumnFlags_WidthFixed,340);ImGui::TableSetupColumn("Details");
-    ImGui::TableNextColumn();ImGui::BeginChild("ResearchList",{0,0},true);
-    for(std::size_t i=0;i<catalog.size();++i) {
-      auto text=Field(catalog[i],"name")+" "+Field(catalog[i],"task")+" "+Field(catalog[i],"kind");
-      auto query=std::string(u.filter);std::transform(text.begin(),text.end(),text.begin(),[](unsigned char c){return char(std::tolower(c));});
-      std::transform(query.begin(),query.end(),query.begin(),[](unsigned char c){return char(std::tolower(c));});
-      if(!query.empty()&&text.find(query)==std::string::npos)continue;
-      if(ImGui::Selectable((Field(catalog[i],"name")+"##"+std::to_string(i)).c_str(),u.catalog_selection==int(i)))u.catalog_selection=int(i);
+enum CatalogTask {
+  AllTasks, OdometryTask, Detection2DTask, Detection3DTask, TrackingTask, SegmentationTask,
+  LaneTask, DepthTask, MappingTask, SurroundTask, OtherTask,
+};
+constexpr const char* catalog_tasks[] = {
+  "All tasks", "Odometry & SLAM", "2D object detection", "3D object detection", "Object tracking",
+  "Segmentation", "Lanes & drivable area", "Depth & 3D geometry", "BEV, mapping & planning",
+  "Surround view", "Other",
+};
+
+CatalogTask GetCatalogTask(const std::string& task) {
+  if (task == "slam" || task.find("odometry") != std::string::npos) return OdometryTask;
+  if (task == "object_detection_2d") return Detection2DTask;
+  if (task.rfind("object_detection_", 0) == 0) return Detection3DTask;
+  if (task.find("segmentation") != std::string::npos) return SegmentationTask;
+  if (task.find("tracking") != std::string::npos) return TrackingTask;
+  if (task.find("lane") != std::string::npos) return LaneTask;
+  if (task.find("depth") != std::string::npos) return DepthTask;
+  if (task.find("surround") != std::string::npos) return SurroundTask;
+  if (task.find("bev") != std::string::npos || task.find("occupancy") != std::string::npos ||
+      task.find("mapping") != std::string::npos || task.find("planning") != std::string::npos) return MappingTask;
+  return OtherTask;
+}
+
+enum CatalogAvailability { AnyAvailability, BuiltIn, Adapter, ExternalEngine, ImportOnly, ResearchReference };
+const struct {
+  const char* label;
+  const char* description;
+  ImVec4 color;
+} catalog_availability[] = {
+  {"Any status", "", {}},
+  {"Built in", "Runs inside Vision Studio.", {.38f,.87f,.62f,1}},
+  {"Adapter", "Model integration is available. Check the runtime and weights in Models.", {.41f,.76f,.96f,1}},
+  {"External", "Requires a separate engine and its own setup.", {1,.73f,.42f,1}},
+  {"Import only", "View a trajectory computed elsewhere from a TUM pose file.", {.76f,.68f,.96f,1}},
+  {"Research", "Paper and code reference.", {.65f,.70f,.78f,1}},
+};
+
+CatalogAvailability GetCatalogAvailability(const Json& entry) {
+  const auto runtime = Field(entry, "runtime");
+  const auto status = Field(entry, "status");
+  if (runtime == "builtin" || status == "builtin") return BuiltIn;
+  if (runtime == "external") return ExternalEngine;
+  if (runtime == "import") return ImportOnly;
+  if (status == "adapter_example") return Adapter;
+  return ResearchReference;
+}
+
+std::string CatalogSearchText(std::string text) {
+  std::replace(text.begin(), text.end(), '_', ' ');
+  std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+  return text;
+}
+
+void CatalogDetails(Ui& u, const Json& entry) {
+  ImGui::TextWrapped("%s", Field(entry, "name").c_str());
+  const auto availability = GetCatalogAvailability(entry);
+  const auto& status = catalog_availability[availability];
+  ImGui::TextColored(status.color, "%s", status.label);
+  Muted(status.description);
+  const auto id = Field(entry, "id");
+  if (id == "orb_vo" || id == "klt_vo" || availability == ImportOnly) {
+    if (ImGui::Button("Open Odometry / SLAM")) {
+      if (id == "orb_vo" || id == "klt_vo") u.method = id == "klt_vo";
+      u.page = 1;
     }
-    ImGui::EndChild();ImGui::TableNextColumn();ImGui::BeginChild("ResearchDetails",{0,0},true);
-    if(!catalog.empty()) {
-      const auto&e=catalog[std::clamp(u.catalog_selection,0,int(catalog.size()-1))];
-      Text(Field(e,"name"));ImGui::Separator();Text("Task: "+Field(e,"task",Field(e,"kind")));
-      Text("Status: "+Field(e,"status",Field(e,"runtime")));
-      ImGui::TextWrapped("%s",Field(e,"notes","See upstream requirements before configuring this engine.").c_str());
-      if(e.contains("sensors"))Text("Sensors: "+e.at("sensors").dump());
-      if(e.contains("license"))ImGui::TextWrapped("%s",("License: "+Field(e,"license")).c_str());
-      for(const auto&key:{"paper_url","code_url","upstream"})if(e.contains(key)&&!Field(e,key).empty()) {
-        ImGui::Separator();ImGui::TextWrapped("%s",Field(e,key).c_str());
-        if(ImGui::Button((std::string("Copy ")+key).c_str()))ImGui::SetClipboardText(Field(e,key).c_str());
-      }
-      if(e.contains("weights")){ImGui::SeparatorText("Weights");ImGui::TextWrapped("%s",e.at("weights").dump(2).c_str());}
-      ImGui::Separator();Muted("A research entry does not mean its engine is installed.");
-    }
-    ImGui::EndChild();ImGui::EndTable();
+  } else if (availability == Adapter && ImGui::Button("Check model in Models")) {
+    u.wanted_model = id;
+    u.page = 5;
   }
+
+  ImGui::SeparatorText("Task");
+  const auto task = Field(entry, "task", Field(entry, "kind"));
+  Text(catalog_tasks[GetCatalogTask(task)]);
+  auto task_detail = task;
+  std::replace(task_detail.begin(), task_detail.end(), '_', ' ');
+  if (!task_detail.empty()) Muted(task_detail == "slam" ? "SLAM" : task_detail);
+
+  if (entry.contains("notes")) {
+    ImGui::SeparatorText("Notes");
+    const auto& notes = entry.at("notes");
+    if (notes.is_array()) {
+      for (const auto& note : notes) {
+        if (!note.is_string()) continue;
+        ImGui::Bullet();
+        ImGui::TextWrapped("%s", note.get_ref<const std::string&>().c_str());
+      }
+    } else ImGui::TextWrapped("%s", Field(entry, "notes").c_str());
+  }
+  if (entry.contains("sensors")) Muted("Inputs: " + Field(entry, "sensors"));
+  if (entry.contains("license")) Muted("License: " + Field(entry, "license"));
+  if (entry.contains("weights")) {
+    ImGui::SeparatorText("Weights");
+    ImGui::TextWrapped("%s", entry.at("weights").dump(2).c_str());
+  }
+  const char* keys[] = {"paper_url", "code_url", "upstream"};
+  const char* labels[] = {"Copy paper link", "Copy code link", "Copy upstream link"};
+  bool show_links = false;
+  for (int i = 0; i < 3; ++i) {
+    const auto url = Field(entry, keys[i]);
+    if (url.empty()) continue;
+    if (!show_links) ImGui::SeparatorText("Sources");
+    show_links = true;
+    if (ImGui::Button(labels[i])) ImGui::SetClipboardText(url.c_str());
+    ImGui::SetItemTooltip("%s", url.c_str());
+  }
+}
+
+void Research(Ui& u, const std::vector<Json>& catalog) {
+  const float width = ImGui::GetContentRegionAvail().x;
+  ImGui::SetNextItemWidth(std::min(390.f, width));
+  ImGui::InputTextWithHint("##ResearchFilter", "Search algorithms", u.filter, sizeof(u.filter));
+  if (width >= 800.f) ImGui::SameLine();
+  ImGui::SetNextItemWidth(std::min(215.f, width));
+  ImGui::Combo("##CatalogTask", &u.catalog_task, catalog_tasks, static_cast<int>(std::size(catalog_tasks)));
+  if (width >= 410.f) ImGui::SameLine();
+  ImGui::SetNextItemWidth(std::min(170.f, width));
+  if (ImGui::BeginCombo("##CatalogAvailability", catalog_availability[u.catalog_availability].label)) {
+    for (int i = 0; i < static_cast<int>(std::size(catalog_availability)); ++i) {
+      const bool selected = u.catalog_availability == i;
+      if (ImGui::Selectable(catalog_availability[i].label, selected)) u.catalog_availability = i;
+      if (selected) ImGui::SetItemDefaultFocus();
+    }
+    ImGui::EndCombo();
+  }
+
+  const auto query = CatalogSearchText(u.filter);
+  std::array<std::vector<int>, std::size(catalog_tasks)> groups;
+  bool selection_visible = false;
+  int first_match = -1;
+  for (int i = 0; i < static_cast<int>(catalog.size()); ++i) {
+    const auto& entry = catalog[i];
+    const auto task = Field(entry, "task", Field(entry, "kind"));
+    const auto group = GetCatalogTask(task);
+    const auto availability = GetCatalogAvailability(entry);
+    if (u.catalog_task != AllTasks && group != u.catalog_task) continue;
+    if (u.catalog_availability != AnyAvailability && availability != u.catalog_availability) continue;
+    if (!query.empty()) {
+      const auto text = CatalogSearchText(Field(entry, "name") + " " + task + " " +
+        catalog_tasks[group] + " " + catalog_availability[availability].label);
+      if (text.find(query) == std::string::npos) continue;
+    }
+    groups[group].push_back(i);
+    if (first_match < 0) first_match = i;
+    if (u.catalog_selection == i) selection_visible = true;
+  }
+  if (first_match < 0) {
+    Muted(catalog.empty() ? "No algorithms are available." : "No algorithms match these filters.");
+    if (!catalog.empty() && ImGui::Button("Clear filters")) {
+      u.filter[0] = '\0';
+      u.catalog_task = AllTasks;
+      u.catalog_availability = AnyAvailability;
+    }
+    return;
+  }
+  if (!selection_visible) u.catalog_selection = first_match;
+
+  if (!ImGui::BeginTable("ResearchColumns", 2, ImGuiTableFlags_Resizable)) return;
+  ImGui::TableSetupColumn("Catalog", ImGuiTableColumnFlags_WidthFixed, std::min(430.f, width * .5f));
+  ImGui::TableSetupColumn("Details");
+  ImGui::TableNextColumn();
+  ImGui::BeginChild("ResearchList", {0, 0}, ImGuiChildFlags_Borders,
+                    ImGuiWindowFlags_AlwaysVerticalScrollbar);
+  const bool filtered = !query.empty() || u.catalog_task != AllTasks || u.catalog_availability != AnyAvailability;
+  ImGui::PushID(filtered ? "filtered" : "all");
+  for (int group = 1; group < static_cast<int>(groups.size()); ++group) {
+    const auto& rows = groups[group];
+    if (rows.empty()) continue;
+    ImGui::PushID(group);
+    const auto heading = std::string(catalog_tasks[group]) + "  (" + std::to_string(rows.size()) + ")###task";
+    const bool default_open = filtered || group == OdometryTask;
+    if (ImGui::CollapsingHeader(heading.c_str(), default_open ? ImGuiTreeNodeFlags_DefaultOpen : 0) &&
+        ImGui::BeginTable("Entries", 2, ImGuiTableFlags_SizingStretchProp)) {
+      ImGui::TableSetupColumn("Algorithm", ImGuiTableColumnFlags_WidthStretch);
+      ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Import only").x);
+      for (const int index : rows) {
+        const auto& entry = catalog[index];
+        const auto& availability = catalog_availability[GetCatalogAvailability(entry)];
+        const auto name = Field(entry, "name");
+        ImGui::PushID(index);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        if (ImGui::Selectable(name.c_str(), u.catalog_selection == index, ImGuiSelectableFlags_SpanAllColumns))
+          u.catalog_selection = index;
+        ImGui::SetItemTooltip("%s", name.c_str());
+        ImGui::TableSetColumnIndex(1);
+        ImGui::TextColored(availability.color, "%s", availability.label);
+        ImGui::PopID();
+      }
+      ImGui::EndTable();
+    }
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+  ImGui::EndChild();
+  ImGui::TableNextColumn();
+  ImGui::BeginChild("ResearchDetails", {0, 0}, true);
+  CatalogDetails(u, catalog[u.catalog_selection]);
+  ImGui::EndChild();
+  ImGui::EndTable();
 }
 void SaveDatasetStorage(Ui&u,StudioSettings&settings) {
   const auto path=std::filesystem::u8path(u.dataset_folder);
@@ -642,110 +1052,142 @@ void SaveDatasetStorage(Ui&u,StudioSettings&settings) {
 }
 void DatasetLibrary(Ui&u,Backend&backend,const Snapshot&s,StudioSettings&settings,DatasetDownload&downloader,
                     const DatasetDownloadSnapshot&download,const std::vector<Json>&datasets) {
-  Text("DATASET LIBRARY");
-  Muted("Download a verified starter dataset, or import an existing local recording.");
-  if(datasets.empty()){Muted("No dataset catalog found.");return;}
-  ImGui::BeginDisabled(download.active);
-  ImGui::SetNextItemWidth(std::max(180.f,ImGui::GetContentRegionAvail().x-200));
-  ImGui::InputTextWithHint("##DatasetFolder","Dataset storage folder",u.dataset_folder,sizeof(u.dataset_folder));
-  ImGui::SameLine();
-  if(ImGui::Button("Save storage settings")) {
-    try{SaveDatasetStorage(u,settings);}catch(const std::exception&e){u.settings_error=e.what();}
-  }
-  ImGui::SetNextItemWidth(120);ImGui::InputInt("Download limit [MB]",&u.download_budget_mb);
-  u.download_budget_mb=std::clamp(u.download_budget_mb,1,250);
-  if(ImGui::IsItemDeactivatedAfterEdit()) {
-    settings.download_max_bytes=std::uint64_t(u.download_budget_mb)*1'000'000;
-    try{settings.Save();u.settings_error.clear();}catch(const std::exception&e){u.settings_error=e.what();}
-  }
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  if(ImGui::Checkbox("Open dataset when ready",&settings.open_after_download)) {
-    try{settings.Save();u.settings_error.clear();}catch(const std::exception&e){u.settings_error=e.what();}
-  }
-  Muted("The limit applies to each download. Valid partial files are reused after cancellation or a network error.");
-  if(!u.settings_error.empty())ImGui::TextWrapped("%s",u.settings_error.c_str());
-  if(download.phase!="idle") {
-    ImGui::SeparatorText("Download job");
-    Text(download.dataset_id+" / "+download.phase);ImGui::TextWrapped("%s",download.message.c_str());
-    ImGui::Text("Received %.2f MB / %.0f MB budget",download.downloaded_bytes/1e6,download.max_bytes/1e6);
-    if(download.files_total) {
-      ImGui::ProgressBar(float(download.files_done)/download.files_total,{-1,0});
-      ImGui::Text("%llu / %llu files",static_cast<unsigned long long>(download.files_done),static_cast<unsigned long long>(download.files_total));
-    } else if(download.active)Muted("Checking the archive and preparing files...");
-    if(download.active) {
-      ImGui::BeginDisabled(download.phase=="cancelling");
-      if(ImGui::Button("Cancel download"))downloader.Cancel();
-      ImGui::EndDisabled();
+  ImGui::SeparatorText("Datasets");
+  const float width = ImGui::GetContentRegionAvail().x;
+  if (ImGui::Button("Open local data")) ImGui::OpenPopup("Import dataset");
+  if (width >= 275.f) ImGui::SameLine();
+  if (ImGui::Button("Storage settings")) ImGui::OpenPopup("Dataset storage settings");
+  const float popup_width = std::min(500.f, width);
+  ImGui::SetNextWindowSize({popup_width, 0}, ImGuiCond_Appearing);
+  if (ImGui::BeginPopup("Import dataset")) {
+    if (OpenCameraInput(u, backend, s, u.import_path, "Paste an existing dataset path")) {
+      u.page = u.dataset_open_page;
+      ImGui::CloseCurrentPopup();
     }
-    if(!download.error.empty())ImGui::TextWrapped("%s",download.error.c_str());
-  }
-  ImGui::Separator();
-  if(ImGui::Button("Refresh local samples")||u.local_samples.size()!=datasets.size()) {
-    u.local_samples.clear();for(const auto&e:datasets)u.local_samples.push_back(LocalSampleReadyAt(CachedDatasetPath(settings.dataset_cache,e),e));
-  }
-  if(ImGui::BeginTable("DatasetColumns",2,ImGuiTableFlags_Resizable)) {
-    ImGui::TableSetupColumn("Datasets",ImGuiTableColumnFlags_WidthFixed,340);ImGui::TableSetupColumn("Details");
-    ImGui::TableNextColumn();ImGui::BeginChild("DatasetList",{0,0},true);
-    for(std::size_t i=0;i<datasets.size();++i) {
-      if(ImGui::Selectable((Field(datasets[i],"name")+"##Dataset"+std::to_string(i)).c_str(),u.dataset_selection==int(i)))u.dataset_selection=int(i);
+    if (!settings.recent.empty() && ImGui::TreeNode("Recent datasets")) {
+      for (const auto& recent : settings.recent) {
+        const auto path = Field(recent, "path");
+        ImGui::PushID(path.c_str());
+        ImGui::BeginDisabled(s.busy);
+        if (ImGui::Selectable(std::filesystem::u8path(path).filename().u8string().c_str())) {
+          u.playing = false;
+          backend.Open(path);
+          u.page = u.dataset_open_page;
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", path.c_str());
+        ImGui::PopID();
+      }
+      ImGui::TreePop();
     }
-    ImGui::EndChild();ImGui::TableNextColumn();ImGui::BeginChild("DatasetDetails",{0,0},true);
-    const auto&e=datasets[std::clamp(u.dataset_selection,0,int(datasets.size()-1))];
-    Text(Field(e,"name"));ImGui::Separator();
-    Text("Format: "+Field(e,"format"));Text("Task: "+Field(e,"task"));
-    if(e.contains("sensors"))Text("Sensors: "+e.at("sensors").dump());
-    ImGui::TextWrapped("License: %s",Field(e,"license").c_str());
-    ImGui::TextWrapped("%s",Field(e,"notes").c_str());
-    const auto path=CachedDatasetPath(settings.dataset_cache,e);
-    const bool available=u.local_samples[std::clamp(u.dataset_selection,0,int(datasets.size()-1))];
-    if(available) {
-      ImGui::TextColored({.38f,.87f,.62f,1},"Local sample available");
-      ImGui::TextWrapped("%s",path.u8string().c_str());
-      ImGui::BeginDisabled(s.busy);
-      if(ImGui::Button("Open local sample")) {
-        if(LocalSampleReadyAt(path,e)){u.playing=false;backend.Open(path.u8string());u.page=0;}
-        else u.local_samples[std::clamp(u.dataset_selection,0,int(datasets.size()-1))]=false;
-      }
-      ImGui::EndDisabled();
-    } else Muted("Sample has not been downloaded or its files are incomplete.");
-    if(e.contains("sampler")) {
-      ImGui::SeparatorText("Get this dataset");
-      if(e.contains("download_estimate_bytes"))ImGui::Text("Estimated transfer: %.0f MB",e.at("download_estimate_bytes").get<double>()/1e6);
-      ImGui::BeginDisabled(download.active);
-      if(ImGui::Button(available?"Verify cached dataset":"Download dataset")) {
-        settings.download_max_bytes=std::uint64_t(u.download_budget_mb)*1'000'000;
-        try {
-          SaveDatasetStorage(u,settings);
-          if(!downloader.Start(Field(e,"id"),settings.dataset_cache,settings.download_max_bytes))u.settings_error="A download is already running";
-        } catch(const std::exception&error){u.settings_error=error.what();}
-      }
-      ImGui::EndDisabled();
-    } else if(!available)Muted("Automatic download is not configured for this entry. Use its official source and import the local folder.");
-    ImGui::SeparatorText("Import local dataset");
-    ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##LocalDataset","Existing dataset folder or video",u.import_path,sizeof(u.import_path));
-    ImGui::BeginDisabled(s.busy);
-    if(ImGui::Button("Open / register local dataset")&&u.import_path[0]) {
-      u.playing=false;backend.Open(u.import_path);u.page=0;
+    ImGui::EndPopup();
+  }
+  ImGui::SetNextWindowSize({popup_width, 0}, ImGuiCond_Appearing);
+  if (ImGui::BeginPopup("Dataset storage settings")) {
+    ImGui::BeginDisabled(download.active);
+    ImGui::SetNextItemWidth(std::min(480.f, ImGui::GetContentRegionAvail().x));
+    ImGui::InputTextWithHint("##DatasetFolder", "Dataset storage folder", u.dataset_folder, sizeof(u.dataset_folder));
+    ImGui::SetNextItemWidth(120);
+    ImGui::InputInt("Download limit [MB]", &u.download_budget_mb);
+    u.download_budget_mb = std::clamp(u.download_budget_mb, 1, 250);
+    // A budget edit takes effect immediately, while the folder is committed by Save.
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+      settings.download_max_bytes = std::uint64_t(u.download_budget_mb) * 1'000'000;
+      try { settings.Save(); u.settings_error.clear(); }
+      catch (const std::exception& error) { u.settings_error = error.what(); }
+    }
+    if (ImGui::Button("Save storage settings")) {
+      try { SaveDatasetStorage(u, settings); }
+      catch (const std::exception& error) { u.settings_error = error.what(); }
     }
     ImGui::EndDisabled();
-    if(!settings.recent.empty()&&ImGui::CollapsingHeader("Recent local datasets")) {
-      for(std::size_t i=0;i<settings.recent.size();++i) {
-        const auto&recent=settings.recent.at(i);ImGui::PushID(int(i));
-        ImGui::TextWrapped("%s",Field(recent,"path").c_str());
-        ImGui::BeginDisabled(s.busy);
-        if(ImGui::Button("Open recent dataset")){u.playing=false;backend.Open(Field(recent,"path"));u.page=0;}
-        ImGui::EndDisabled();ImGui::PopID();
+    if (ImGui::Checkbox("Open dataset when ready", &settings.open_after_download)) {
+      try { settings.Save(); u.settings_error.clear(); }
+      catch (const std::exception& error) { u.settings_error = error.what(); }
+    }
+    if (ImGui::Button("Refresh local samples")) RefreshLocalSamples(u, settings, datasets);
+    ImGui::EndPopup();
+  }
+  if (!u.settings_error.empty()) ImGui::TextWrapped("%s", u.settings_error.c_str());
+  if (datasets.empty()) { Muted("No sample datasets are available."); return; }
+  if (u.local_samples.size() != datasets.size()) RefreshLocalSamples(u, settings, datasets);
+  if(ImGui::BeginTable("DatasetColumns",2,ImGuiTableFlags_Resizable)) {
+    ImGui::TableSetupColumn("Datasets",ImGuiTableColumnFlags_WidthFixed,std::min(430.f, width * .5f));
+    ImGui::TableSetupColumn("Details");
+    ImGui::TableNextColumn();ImGui::BeginChild("DatasetList",{0,0},true);
+    if (ImGui::BeginTable("DatasetRows", 2, ImGuiTableFlags_SizingStretchProp)) {
+      ImGui::TableSetupColumn("Dataset", ImGuiTableColumnFlags_WidthStretch);
+      ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Downloading").x);
+      for (int i = 0; i < static_cast<int>(datasets.size()); ++i) {
+        const auto& entry = datasets[i];
+        const auto name = Field(entry, "name");
+        ImGui::PushID(i);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        if (ImGui::Selectable(name.c_str(), u.dataset_selection == i, ImGuiSelectableFlags_SpanAllColumns))
+          u.dataset_selection = i;
+        ImGui::SetItemTooltip("%s", name.c_str());
+        ImGui::TableSetColumnIndex(1);
+        if (download.active && Field(entry, "id") == download.dataset_id)
+          ImGui::TextColored({.41f,.76f,.96f,1}, "Downloading");
+        else if (u.local_samples[i]) ImGui::TextColored({.38f,.87f,.62f,1}, "Ready");
+        else ImGui::TextDisabled("%s", entry.contains("sampler") ? "Sample" : "Reference");
+        ImGui::PopID();
+      }
+      ImGui::EndTable();
+    }
+    ImGui::EndChild();ImGui::TableNextColumn();ImGui::BeginChild("DatasetDetails",{0,0},true);
+    const int selected = std::clamp(u.dataset_selection, 0, static_cast<int>(datasets.size()) - 1);
+    const auto& e = datasets[selected];
+    const bool same_download = Field(e, "id") == download.dataset_id;
+    const auto path=CachedDatasetPath(settings.dataset_cache,e);
+    const bool available=u.local_samples[selected];
+    ImGui::TextWrapped("%s", Field(e, "name").c_str());
+    ImGui::Spacing();
+    if(available) {
+      ImGui::BeginDisabled(s.busy);
+      if(ImGui::Button("Open local sample")) {
+        if(LocalSampleReadyAt(path,e)){u.playing=false;backend.Open(path.u8string());u.page=u.dataset_open_page;}
+        else u.local_samples[selected]=false;
+      }
+      ImGui::EndDisabled();
+    } else if (e.contains("sampler")) {
+      ImGui::BeginDisabled(download.active);
+      if(ImGui::Button(settings.open_after_download ? "Download and open" : "Download sample"))
+        StartCatalogDownload(u, downloader, settings, e, settings.open_after_download ? u.dataset_open_page : -1);
+      ImGui::EndDisabled();
+      if(e.contains("download_estimate_bytes"))
+        ImGui::TextDisabled("Approx. %.1f MB", e.at("download_estimate_bytes").get<double>() / 1e6);
+    } else {
+      Muted("Open the dataset from its official source, then use Open local data.");
+    }
+    if (same_download || download.active) DrawDownloadProgress(download, downloader);
+    ImGui::Spacing();
+    if (ImGui::CollapsingHeader("Dataset details")) {
+      Text("Format: "+Field(e,"format"));
+      Text("Task: "+Field(e,"task"));
+      if(e.contains("sensors"))ImGui::TextWrapped("Sensors: %s",Field(e,"sensors").c_str());
+      if(e.contains("license"))ImGui::TextWrapped("License: %s",Field(e,"license").c_str());
+      if(e.contains("notes"))ImGui::TextWrapped("%s",Field(e,"notes").c_str());
+      if (available) {
+        ImGui::TextWrapped("%s", path.u8string().c_str());
+        if (e.contains("sampler")) {
+          ImGui::BeginDisabled(download.active);
+          if (ImGui::Button("Verify cached dataset")) StartCatalogDownload(u, downloader, settings, e, -1);
+          ImGui::EndDisabled();
+        }
+      }
+      if (!Field(e, "homepage").empty()) {
+        ImGui::TextWrapped("%s", Field(e,"homepage").c_str());
+        if(ImGui::Button("Copy source URL"))ImGui::SetClipboardText(Field(e,"homepage").c_str());
       }
     }
-    ImGui::SeparatorText("Official source");ImGui::TextWrapped("%s",Field(e,"homepage").c_str());
-    if(ImGui::Button("Copy source URL"))ImGui::SetClipboardText(Field(e,"homepage").c_str());
     ImGui::EndChild();ImGui::EndTable();
   }
 }
 void Models(Ui&u,Backend&backend,const Snapshot&s) {
-  Text("MODEL LIBRARY");
-  Muted("Select an executable model, install verified weights, and inspect its predictions on your camera data.");
+  ImGui::SeparatorText("Models");
   ImGui::BeginDisabled(s.busy);
   if(ImGui::Button("Refresh model status"))backend.Models();
   ImGui::EndDisabled();
@@ -763,28 +1205,32 @@ void Models(Ui&u,Backend&backend,const Snapshot&s) {
     }
     ImGui::EndChild();ImGui::TableNextColumn();ImGui::BeginChild("ModelDetails",{0,0},true);
     const auto&entry=s.models.at(std::clamp(u.model_selection,0,int(s.models.size()-1)));
-    Text(Field(entry,"name"));ImGui::Separator();Text("Task: "+Field(entry,"task"));
-    ImGui::TextWrapped("%s",Field(entry,"class_scope").c_str());
+    ImGui::TextWrapped("%s", Field(entry,"name").c_str());
     ImGui::Text("Weights: %.2f MB",entry.value("download_bytes",0.)/1e6);
     if(entry.value("installed",false))ImGui::TextColored({.38f,.87f,.62f,1},"Weights verified");
     else Muted("Weights are missing or did not pass verification.");
+    ImGui::BeginDisabled(s.busy);
+    if(ImGui::Button(entry.value("installed",false)?"Verify model weights":"Install model weights"))
+      backend.InstallModel(Field(entry,"model"));
+    ImGui::EndDisabled();
+    const bool avm_input=Field(s.source,"dataset_format")=="surround_avm";
+    ImGui::BeginDisabled(s.busy||!entry.value("available",false)||s.source.empty()||avm_input);
+    if(ImGui::Button("Use model in perception")){u.SelectModel(Field(entry,"model"));u.playing=false;u.page=0;}
+    ImGui::EndDisabled();
     if(entry.contains("missing_dependencies")&&!entry.at("missing_dependencies").empty()) {
       ImGui::TextWrapped("Additional runtime required: %s",entry.at("missing_dependencies").dump().c_str());
       if(ImGui::Button("Copy optional runtime setup"))ImGui::SetClipboardText("python3 -m pip install -r requirements-models.txt");
     }
     if(entry.contains("provider"))Muted("Runtime: "+Field(entry,"provider"));
     if(entry.contains("preprocessing"))ImGui::TextWrapped("Input: %s",Field(entry,"preprocessing").c_str());
-    ImGui::SeparatorText("License / source");
-    ImGui::TextWrapped("%s",Field(entry,"license").c_str());
-    ImGui::TextWrapped("%s",Field(entry,"upstream").c_str());
-    if(ImGui::Button("Copy model source"))ImGui::SetClipboardText(Field(entry,"upstream").c_str());
-    ImGui::BeginDisabled(s.busy);
-    if(ImGui::Button(entry.value("installed",false)?"Verify / install model weights":"Install model weights"))backend.InstallModel(Field(entry,"model"));
-    ImGui::EndDisabled();
-    const bool avm_input=Field(s.source,"dataset_format")=="surround_avm";
-    ImGui::BeginDisabled(s.busy||!entry.value("available",false)||s.source.empty()||avm_input);
-    if(ImGui::Button("Use model in perception")){u.SelectModel(Field(entry,"model"));u.playing=false;u.page=0;}
-    ImGui::EndDisabled();
+    ImGui::SeparatorText("Task");
+    ImGui::TextWrapped("%s",Field(entry,"task").c_str());
+    ImGui::TextWrapped("%s",Field(entry,"class_scope").c_str());
+    if(ImGui::CollapsingHeader("License and source")) {
+      ImGui::TextWrapped("%s",Field(entry,"license").c_str());
+      ImGui::TextWrapped("%s",Field(entry,"upstream").c_str());
+      if(ImGui::Button("Copy model source"))ImGui::SetClipboardText(Field(entry,"upstream").c_str());
+    }
     if(avm_input)Muted("Open an individual camera image for 2D perception. AVM is a ground-plane composite.");
     ImGui::Separator();Muted("2D detectors output pixel boxes. Segmentation outputs image labels. Neither produces metric 3D distance by itself.");
     ImGui::EndChild();ImGui::EndTable();
@@ -807,7 +1253,11 @@ void Reports(const Snapshot&s,Backend&backend) {
 }
 } // namespace
 
-int main(int argc,char**argv) {
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+#else
+int main(int argc, char** argv) {
+#endif
   try {
 #ifndef _WIN32
     std::signal(SIGPIPE,SIG_IGN);
@@ -815,8 +1265,9 @@ int main(int argc,char**argv) {
     std::string input,scenario="drive",auto_vo,screenshot,initial_view="rgb",initial_model="annotation",dataset_cache_arg,download_dataset,scene_input,rgbd_input,tracker_method="off";
     int quit_after=0,start_frame=0,run_frames=100,preview_width=960,download_limit_mb=0,map_frames=4,localize_index=-1;
     bool odometry=false,library=false,dataset_library=false,model_library=false,surround=false,explicit_demo=false,workbench=false,nav_demo=false,runtime_check=false;
+    const auto argument = [&](int index) { return std::filesystem::path(argv[index]).u8string(); };
     for(int i=1;i<argc;++i) {
-      std::string a=argv[i];auto value=[&]{if(i+1>=argc)throw std::runtime_error("Missing argument after "+a);return std::string(argv[++i]);};
+      const auto a=argument(i);auto value=[&]{if(i+1>=argc)throw std::runtime_error("Missing argument after "+a);return argument(++i);};
       if(a=="--help"){std::cout<<"vision_studio [--version] [--runtime-check] [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view workbench|surround|odometry|motion|quality|stereo|segmentation|detection|rgb|library|datasets|models] [--preview-width 320..1920] [--model MODEL_ID] [--tracker2d off|iou|kalman_iou] [--scene PATH] [--map-rgbd PATH --map-frames N --localize-frame N] [--nav-demo] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1..250] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
       if(a=="--version"){std::cout<<"Vision Studio " STUDIO_VERSION "\n";return 0;}
       if(a=="--runtime-check"){runtime_check=true;continue;}
@@ -859,8 +1310,15 @@ int main(int argc,char**argv) {
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT,GL_TRUE);
 #endif
+#ifdef _WIN32
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+#endif
     GLFWwindow*window=glfwCreateWindow(1540,920,"Vision Studio",nullptr,nullptr);
     if(!window){glfwTerminate();throw std::runtime_error("Cannot create OpenGL 3.2 window");}
+#ifdef _WIN32
+    FitWindowToDesktop(window);
+    glfwShowWindow(window);
+#endif
     glfwMakeContextCurrent(window);glfwSwapInterval(1);
     auto renderer=CreateOpenGLRenderer();
     IMGUI_CHECKVERSION();ImGui::CreateContext();auto&io=ImGui::GetIO();io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;
@@ -868,6 +1326,16 @@ int main(int argc,char**argv) {
     for(const auto&font:{"/System/Library/Fonts/Supplemental/Arial.ttf","C:/Windows/Fonts/segoeui.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"}) {
       if(std::filesystem::exists(font)){io.Fonts->AddFontFromFileTTF(font,16.f,nullptr,text_ranges);break;}
     }
+#ifdef _WIN32
+    const auto korean_font = EnvironmentPath("WINDIR") / "Fonts" / "malgun.ttf";
+    if (std::filesystem::is_regular_file(korean_font)) {
+      if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
+      ImFontConfig fallback;
+      fallback.MergeMode = true;
+      io.Fonts->AddFontFromFileTTF(korean_font.u8string().c_str(), 16.f, &fallback,
+                                  io.Fonts->GetGlyphRangesKorean());
+    }
+#endif
     Theme();ImGui_ImplGlfw_InitForOpenGL(window,true);ImGui_ImplOpenGL3_Init("#version 150");
     const auto& root = paths.resources;
     StudioSettings settings(paths.state);
@@ -885,6 +1353,7 @@ int main(int argc,char**argv) {
     glfwSetWindowUserPointer(window,&backend);
     glfwSetDropCallback(window,[](GLFWwindow*w,int count,const char**paths){if(count>0)static_cast<Backend*>(glfwGetWindowUserPointer(w))->Open(paths[0]);});
     auto catalog=Catalog(root);auto datasets=Datasets(root);Ui u;u.page=workbench?7:surround?6:model_library?5:dataset_library?4:library?2:odometry?1:0;u.preview_width=preview_width;
+    u.dataset_open_page = odometry ? 1 : 0;
     std::snprintf(u.work_path,sizeof(u.work_path),"%s",(!rgbd_input.empty()?rgbd_input:!scene_input.empty()?scene_input:(settings.dataset_cache/"redwood_rgbd").u8string()).c_str());
     std::snprintf(u.dataset_folder,sizeof(u.dataset_folder),"%s",settings.dataset_cache.u8string().c_str());
     u.download_budget_mb=int(settings.download_max_bytes/1'000'000);u.settings_error=settings.warning;
@@ -892,8 +1361,10 @@ int main(int argc,char**argv) {
     if(!download_dataset.empty()) {
       const auto entry=std::find_if(datasets.begin(),datasets.end(),[&](const Json&e){return Field(e,"id")==download_dataset&&e.contains("sampler");});
       if(entry==datasets.end())throw std::runtime_error("Dataset has no automatic downloader: "+download_dataset);
-      u.dataset_selection=int(entry-datasets.begin());u.page=4;settings.open_after_download=true;
-      if(!downloader.Start(download_dataset,settings.dataset_cache,settings.download_max_bytes))throw std::runtime_error("Could not start dataset download");
+      u.dataset_selection=int(entry-datasets.begin());
+      u.page = surround ? 6 : 4;
+      StartCatalogDownload(u, downloader, settings, *entry, surround ? 6 : u.dataset_open_page);
+      if (!u.settings_error.empty()) throw std::runtime_error(u.settings_error);
     }
     u.view=surround?3:initial_view=="segmentation"?1:initial_view=="detection"?2:initial_view=="motion"?4:initial_view=="quality"?5:initial_view=="stereo"?6:0;
     u.flow_method=initial_model=="flow_dis";u.tracker_2d=tracker_method=="kalman_iou"?2:tracker_method=="iou"?1:0;
@@ -907,16 +1378,23 @@ int main(int argc,char**argv) {
     bool frame_requested=false,vo_requested=false,work_requested=false;int ready_frames=0;const double opened_at=glfwGetTime();
     const int expected_workspace=!rgbd_input.empty()?1+(localize_index>=0):nav_demo?2:workbench?1:0;
     while(!glfwWindowShouldClose(window)) {
+#ifdef _WIN32
+      const double frame_started = glfwGetTime();
+#endif
       glfwPollEvents();auto state=backend.Get();const auto&s=*state;const auto download=downloader.Get();
       if(u.download_revision!=download.revision) {
         u.download_revision=download.revision;
         if(!download.active) {
           u.local_samples.clear();
-          if(download.complete&&settings.open_after_download)u.pending_download_open=download.result_path;
+          if (download.complete && u.download_open_page >= 0) {
+            u.pending_download_open = download.result_path;
+            u.pending_dataset_page = u.download_open_page;
+          }
+          u.download_open_page = -1;
         }
       }
       if(!u.pending_download_open.empty()&&!s.busy) {
-        backend.Open(u.pending_download_open.u8string());u.pending_download_open.clear();u.playing=false;u.page=odometry?1:0;
+        backend.Open(u.pending_download_open.u8string());u.pending_download_open.clear();u.playing=false;u.page=u.pending_dataset_page;
         continue;
       }
       if(!s.busy&&!s.source.empty()&&u.remembered_generation!=s.source_generation) {
@@ -957,26 +1435,59 @@ int main(int argc,char**argv) {
       }
       ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
       ImGui::Begin("Vision Studio shell",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
-      Text("VISION STUDIO");ImGui::SameLine(180);Muted("Camera perception  /  3D inspection  /  ADAS experiments");
-      const char*pages[]={"Perception","Odometry / SLAM","Algorithm library","Experiments","Datasets","Models","Surround view","Scene / maps"};
-      for(int i=0;i<8;++i){if(i)ImGui::SameLine();const bool selected=u.page==i;
+      const auto input_path = Field(s.source, "input_path");
+      const auto input_name = input_path.empty() ? Field(s.source, "name")
+        : std::filesystem::u8path(input_path).filename().u8string();
+      const auto subtitle = input_name.empty() ? std::string("Choose a dataset to get started") : "Input: " + input_name;
+      const float header_width = ImGui::GetContentRegionAvail().x;
+      Text("VISION STUDIO");
+      if (header_width >= 180.f + ImGui::CalcTextSize(subtitle.c_str()).x) ImGui::SameLine(180);
+      Muted(subtitle);
+      const struct { const char* label; int page; } pages[] = {
+        {"Perception", 0}, {"Odometry / SLAM", 1}, {"Surround view", 6}, {"Scene / maps", 7},
+        {"Datasets", 4}, {"Models", 5}, {"Algorithm library", 2}, {"Experiments", 3},
+      };
+      const auto& style = ImGui::GetStyle();
+      const float header_right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+      for (std::size_t i = 0; i < std::size(pages); ++i) {
+        const auto& tab = pages[i];
+        const float button_width = ImGui::CalcTextSize(tab.label).x + 2 * style.FramePadding.x;
+        const float spacing = i == 4 ? 2 * style.ItemSpacing.x : style.ItemSpacing.x;
+        if (i && ImGui::GetItemRectMax().x + spacing + button_width <= header_right)
+          ImGui::SameLine(0, spacing);
+        const bool selected=u.page==tab.page;
         if(selected)ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});
-        if(ImGui::Button(pages[i]))u.page=i;if(selected)ImGui::PopStyleColor();}
+        if (ImGui::Button(tab.label)) {
+          if (tab.page == 4 && u.page != 4) u.dataset_open_page = u.page == 1 ? 1 : 0;
+          u.page = tab.page;
+        }
+        if(selected)ImGui::PopStyleColor();}
       ImGui::Separator();
-      float body=std::max(200.f,ImGui::GetContentRegionAvail().y-(download.phase=="idle"?86.f:112.f));
+      const bool timeline = s.source.value("count", 0) > 1 &&
+        (u.page == 0 || u.page == 1 || (u.page == 6 && Field(s.source, "dataset_format") == "surround_avm"));
+      const bool download_notice = download.active && u.page != 4 && u.page != 6;
+      const float footer = (timeline ? 86.f : 48.f) + (download_notice ? 26.f : 0.f)
+        + (s.error.empty() ? 0.f : 26.f);
+      const float body = std::max(5.f, ImGui::GetContentRegionAvail().y - footer);
       ImGui::BeginChild("Body",{0,body},false);
       if(u.page==2)Research(u,catalog);
       else if(u.page==3)Reports(s,backend);
       else if(u.page==4)DatasetLibrary(u,backend,s,settings,downloader,download,datasets);
       else if(u.page==5)Models(u,backend,s);
-      else if(u.page==6)SurroundPanel(u,backend,s,datasets);
+      else if(u.page==6)SurroundPanel(u,backend,s,settings,downloader,download,datasets);
       else if(u.page==7)WorkbenchPanel(u,backend,s,*renderer);
       else if(ImGui::BeginTable("Workspace",3,ImGuiTableFlags_Resizable)) {
-        ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthFixed,280);
+        ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthFixed,
+                                std::clamp(header_width * .24f, 180.f, 280.f));
         ImGui::TableSetupColumn("Camera",ImGuiTableColumnFlags_WidthStretch,1);
         ImGui::TableSetupColumn("Scene",ImGuiTableColumnFlags_WidthStretch,1.15f);
         ImGui::TableNextColumn();ImGui::BeginChild("Controls",{0,body-4},true);Sidebar(u,backend,s);ImGui::EndChild();
-        ImGui::TableNextColumn();ImGui::BeginChild("Camera",{0,body-4},true);CameraPanel(u,s);ImGui::EndChild();
+        ImGui::TableNextColumn();
+        // Reserve the gutter so fitting the preview to its width can't toggle vertical overflow.
+        ImGui::BeginChild("Camera", {0, body - 4}, ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_AlwaysVerticalScrollbar);
+        CameraPanel(u,s);
+        ImGui::EndChild();
         ImGui::TableNextColumn();ImGui::BeginChild("Scene",{0,body-4},true);ScenePanel(u,s,*renderer);
         if(u.page==1&&!s.busy&&s.source.value("synthetic",false)&&!s.runs->empty()) {
           if(ImGui::Button("Run explicit Sim3 comparison")){backend.AlignDemo();u.metric=true;}
@@ -984,8 +1495,8 @@ int main(int argc,char**argv) {
         ImGui::EndChild();ImGui::EndTable();
       }
       ImGui::EndChild();
-      if(u.page==7){u.playing=false;Muted("Scene / map results use the workbench input and its step / query controls.");}
-      else {
+      if (!timeline) u.playing = false;
+      if(timeline) {
       ImGui::BeginDisabled(s.busy||s.source.empty());
       ImGui::BeginDisabled(s.source.value("independent_images",false));
       if(ImGui::Button(u.playing?"Pause":"Play")){u.playing=!u.playing;u.last_advance=glfwGetTime();}
@@ -1003,10 +1514,14 @@ int main(int argc,char**argv) {
         u.last_advance=glfwGetTime();
       }
       }
-      if(!s.error.empty())ImGui::TextColored({1,.48f,.43f,1},"%s",s.error.c_str());
-      else Muted(s.status);
-      ImGui::SameLine();Muted("| OpenGL / "+std::string(renderer->Device()));
-      if(download.phase!="idle")ImGui::Text("Dataset %s: %s / %.1f MB",download.dataset_id.c_str(),download.phase.c_str(),download.downloaded_bytes/1e6);
+      if(!s.error.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, {1,.48f,.43f,1});
+        ImGui::TextWrapped("%s", s.error.c_str());
+        ImGui::PopStyleColor();
+      } else {
+        Muted(s.status);ImGui::SameLine();Muted("| OpenGL / "+std::string(renderer->Device()));
+      }
+      if(download_notice)ImGui::Text("Dataset %s: %s / %.1f MB",download.dataset_id.c_str(),download.phase.c_str(),download.downloaded_bytes/1e6);
       ImGui::End();
       ImGui::Render();int w=0,h=0;glfwGetFramebufferSize(window,&w,&h);renderer->BeginWindow(w,h);
       ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -1016,13 +1531,20 @@ int main(int argc,char**argv) {
         Field(s.source,"input_path")==download.result_path.u8string());
       if(s.pixels&&!s.busy&&!u.pending_ticket&&!u.needs_frame&&s.error.empty()&&requested_frame_ready&&requested_run_ready&&requested_download_ready&&s.workspace_revision>=std::uint64_t(expected_workspace)&&(!model_library||!s.models.empty()))++ready_frames;else ready_frames=0;
       if(quit_after>0&&ready_frames>=quit_after) {
-        if(!screenshot.empty())renderer->Screenshot(screenshot,w,h);
+        if(!screenshot.empty())renderer->Screenshot(std::filesystem::u8path(screenshot),w,h);
         glfwSetWindowShouldClose(window,GL_TRUE);
       }
       if(quit_after>0&&!s.busy&&!s.error.empty())throw std::runtime_error(s.error);
       if(quit_after>0&&!download_dataset.empty()&&!download.active&&!download.error.empty())throw std::runtime_error(download.error);
       if(quit_after>0&&glfwGetTime()-opened_at>(download_dataset.empty()?60:1800))throw std::runtime_error("Timed out waiting for camera/download/run readiness: "+s.error);
       glfwSwapBuffers(window);
+#ifdef _WIN32
+      // Some Windows OpenGL drivers return immediately from SwapBuffers even with vsync requested.
+      const bool active = u.playing || s.busy || download.active || ImGui::IsAnyMouseDown() || ImGui::IsAnyItemActive();
+      const double interval = active ? 1.0 / 60.0 : 1.0 / 20.0;
+      const double remaining = interval - (glfwGetTime() - frame_started);
+      if (remaining > 0 && !glfwWindowShouldClose(window)) glfwWaitEventsTimeout(remaining);
+#endif
     }
     renderer.reset();ImGui_ImplOpenGL3_Shutdown();ImGui_ImplGlfw_Shutdown();ImGui::DestroyContext();
     glfwDestroyWindow(window);glfwTerminate();return 0;

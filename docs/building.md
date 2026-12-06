@@ -71,7 +71,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 새 영상 도구·지도 기능은 [Scene / maps 안내](workbench.md)에 정리했다. `--view motion|quality|stereo`, `--tracker2d kalman_iou`, `--map-rgbd PATH --map-frames 4 --localize-frame 4`, `--nav-demo`로 같은 화면을 재현한다. GIF를 만들 때만 별도 `ffmpeg`와 [requirements-media.txt](../requirements-media.txt)가 필요하다.
 
-프로그램에서 파일 또는 폴더 경로를 열어 입력을 선택한다. 다음 구성이 지원 대상이다.
+**Open file...** 또는 **Open folder...**로 입력을 선택한다. macOS와 Linux에서는 앱 안의 선택 창에서 폴더로 이동한 뒤 **Choose this folder**를 누른다. 앱으로 파일이나 폴더를 끌어오거나, 경로를 붙여 넣고 Enter 또는 **Open path**를 눌러도 된다. 다음 구성이 지원 대상이다.
 
 - OpenCV가 디코딩할 수 있는 동영상
 - PNG, JPEG, BMP, TIFF 이미지 한 장 또는 순서대로 정렬된 폴더

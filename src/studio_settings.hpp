@@ -34,7 +34,8 @@ struct StudioSettings {
   }
   void Save() {
     std::filesystem::create_directories(file.parent_path());
-    const auto temporary=std::filesystem::path(file.u8string()+".tmp");
+    auto temporary = file;
+    temporary += ".tmp";
     {
       std::ofstream stream(temporary,std::ios::binary|std::ios::trunc);
       stream<<nlohmann::json{{"schema_version",1},{"dataset_cache",dataset_cache.u8string()},

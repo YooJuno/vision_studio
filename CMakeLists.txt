@@ -21,11 +21,14 @@ FetchContent_MakeAvailable(dear_imgui)
 add_library(studio_imgui STATIC
   ${dear_imgui_SOURCE_DIR}/imgui.cpp ${dear_imgui_SOURCE_DIR}/imgui_draw.cpp
   ${dear_imgui_SOURCE_DIR}/imgui_tables.cpp ${dear_imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${dear_imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
   ${dear_imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
   ${dear_imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
-target_include_directories(studio_imgui PUBLIC ${dear_imgui_SOURCE_DIR} ${dear_imgui_SOURCE_DIR}/backends)
+target_include_directories(studio_imgui PUBLIC
+  ${dear_imgui_SOURCE_DIR} ${dear_imgui_SOURCE_DIR}/backends ${dear_imgui_SOURCE_DIR}/misc/cpp)
 target_link_libraries(studio_imgui PUBLIC glfw OpenGL::GL)
-add_executable(vision_studio src/main.cpp src/scene.cpp src/opengl_renderer.cpp src/model_process.cpp src/dataset_download.cpp)
+add_executable(vision_studio src/main.cpp src/scene.cpp src/opengl_renderer.cpp src/model_process.cpp
+  src/dataset_download.cpp src/input_file_picker.cpp)
 add_library(vision_kernels SHARED src/vision_kernels.cpp)
 set_target_properties(vision_kernels PROPERTIES CXX_VISIBILITY_PRESET hidden)
 add_dependencies(vision_studio vision_kernels)
@@ -38,6 +41,13 @@ if(APPLE)
   target_link_options(vision_studio PRIVATE "LINKER:-headerpad_max_install_names")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set_target_properties(vision_studio PROPERTIES INSTALL_RPATH "$ORIGIN/lib")
+endif()
+if(WIN32)
+  target_sources(vision_studio PRIVATE src/windows_file_picker.cpp)
+  target_link_libraries(vision_studio PRIVATE ole32 uuid)
+  if(MINGW)
+    target_link_options(vision_studio PRIVATE -municode)
+  endif()
 endif()
 if(MSVC)
   target_compile_options(vision_studio PRIVATE /W4 /utf-8)

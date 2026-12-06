@@ -41,11 +41,11 @@ struct Workspace {
   fs::path root;
   Workspace() {
     const auto nonce=std::chrono::steady_clock::now().time_since_epoch().count();
-    root=fs::temp_directory_path()/("vision-studio-backend-"+std::to_string(nonce));
+    root=fs::temp_directory_path()/fs::u8path("vision-studio-검증-"+std::to_string(nonce));
     Require(fs::create_directory(root),"Cannot create fresh test directory");
     fs::create_directory(root/"python");
     fs::create_directory(root/".cache");
-    for(const auto&entry:fs::directory_iterator(fs::path(STUDIO_SOURCE_DIR)/"python")) {
+    for(const auto&entry:fs::directory_iterator(fs::u8path(STUDIO_SOURCE_DIR)/"python")) {
       if(entry.is_regular_file()&&entry.path().extension()==".py") {
         auto name=entry.path().filename();
         if(name=="studio_worker.py")name="studio_worker_actual.py";
@@ -63,7 +63,8 @@ cache = Path(__file__).resolve().parents[1] / ".cache"
 fixture = cache.parent / "calibration-fixture"
 fixture.mkdir()
 for index in range(2):
-    cv2.imwrite(str(fixture / (str(index) + ".png")), np.full((360, 640, 3), 40 + index * 60, np.uint8))
+    image = np.full((360, 640, 3), 40 + index * 60, np.uint8)
+    (fixture / (str(index) + ".png")).write_bytes(cv2.imencode(".png", image)[1].tobytes())
 original_handle = Engine.handle
 
 def handle_with_gate(self, request):
@@ -146,14 +147,14 @@ void SourceGenerations(Backend&backend) {
 }
 
 void CalibrationRefresh(Backend&backend,const fs::path&root) {
-  backend.Open((root/"calibration-fixture").string());
+  backend.Open((root/"calibration-fixture").u8string());
   auto state=Await(backend,[](const Snapshot&s){return !s.busy&&s.pixels&&s.source.value("count",0)==2;},"calibration fixture open");
   const auto ticket=backend.Frame(1,false,"rgb","annotation",state->source_generation,320);
   state=Await(backend,[&](const Snapshot&s){return s.frame_ticket>=ticket;},"calibration fixture preview");
   const auto prior_revision=state->image_revision;
   const auto path=root/"new-calibration.json";
   {std::ofstream file(path);file<<R"({"width":640,"height":360,"K":[[420,0,320],[0,420,180],[0,0,1]]})";}
-  backend.Calibration(path.string());
+  backend.Calibration(path.u8string());
   state=Await(backend,[&](const Snapshot&s){return !s.busy&&s.image_revision>prior_revision;},"calibration image refresh");
   Require(state->error.empty(),"Calibration refresh failed: "+state->error);
   Require(state->index==1&&state->frame.value("width",0)==320,"Calibration changed selected index/preview size");
@@ -169,13 +170,13 @@ void DatasetReadiness(const fs::path&root) {
   auto manifest=[&](const Json&value){std::ofstream file(folder/"SOURCE.json");file<<value;};
   manifest({{"complete",false},{"files",Json::array({{{"path","image.png"}}})}});
   Require(!studio::LocalSampleReady(root,entry),"Incomplete manifest was marked available");
-  manifest({{"complete",true},{"files",Json::array({{{"path","image.png"}}})}});
+  manifest({{"complete",true},{"files",Json::array({{{"path","영상.png"}}})}});
   Require(!studio::LocalSampleReady(root,entry),"Missing sample files were marked available");
-  {std::ofstream file(folder/"image.png");file<<"generated test fixture";}
+  {std::ofstream file(folder/fs::u8path("영상.png"));file<<"generated test fixture";}
   Require(studio::LocalSampleReady(root,entry),"Complete downloaded sample was hidden");
-  manifest({{"complete",true},{"files",Json::array({{{"path","image.png"},{"bytes",9999}}})}});
+  manifest({{"complete",true},{"files",Json::array({{{"path","영상.png"},{"bytes",9999}}})}});
   Require(!studio::LocalSampleReady(root,entry),"Truncated or size-mismatched sample was marked available");
-  manifest({{"files",Json::array({{{"path","sample/image.png"}}})}});entry.erase("sampler");
+  manifest({{"files",Json::array({{{"path","sample/영상.png"}}})}});entry.erase("sampler");
   Require(studio::LocalSampleReady(root,entry),"Legacy complete sample was hidden");
   manifest({{"complete",true},{"files",Json::array({{{"path","../image.png"}}})}});
   Require(!studio::LocalSampleReady(root,entry),"Escaping sample manifest was accepted");
@@ -215,9 +216,10 @@ void OrderedRunAndUnsampledEvents(Backend&backend) {
   Require(run.kind=="vo"&&run.units=="arbitrary","Native VO falsely claims metric scale");
   Require(run.positions->size()==33,"Ordered VO omitted camera frames");
   Require(run.accepted+run.lost==33,"VO accounting does not cover every input frame");
-  Require(fs::is_regular_file(fs::path(run.path)/"trajectory.tum"),"TUM export missing");
-  Require(fs::is_regular_file(fs::path(run.path)/"run.json"),"Run manifest missing");
-  std::ifstream manifest_file(fs::path(run.path)/"run.json");Json manifest;manifest_file>>manifest;
+  const auto run_path = fs::u8path(run.path);
+  Require(fs::is_regular_file(run_path/"trajectory.tum"),"TUM export missing");
+  Require(fs::is_regular_file(run_path/"run.json"),"Run manifest missing");
+  std::ifstream manifest_file(run_path/"run.json");Json manifest;manifest_file>>manifest;
   Require(manifest.at("frames").size()==33,"Manifest lost per-frame status records");
   Require(manifest.value("units","")=="arbitrary","Manifest changed monocular scale");
   bool unsampled_alert=false;
@@ -249,13 +251,13 @@ void ImportedUnitsAndKind(Backend&backend,const fs::path&root) {
   const auto path=root/"example.tum";
   {std::ofstream out(path);out<<"0 0 0 0 0 0 0 1\n.1 1 0 0 0 0 0 1\n.2 2 0 0 0 0 0 1\n";}
   auto before=backend.Get()->runs->size();
-  backend.ImportTum(path.string(),"meters");
+  backend.ImportTum(path.u8string(),"meters");
   auto state=Await(backend,[&](const Snapshot&s){return s.runs->size()==before+1;},"metric import");
   Require(state->runs->back().kind=="import","Imported poses marked as native VO");
   Require(state->runs->back().units=="meters","Declared metric units were lost");
   Require(state->runs->back().positions->size()==3,"TUM pose rows were dropped");
   before=state->runs->size();
-  backend.ImportTum(path.string(),"arbitrary");
+  backend.ImportTum(path.u8string(),"arbitrary");
   state=Await(backend,[&](const Snapshot&s){return s.runs->size()==before+1;},"arbitrary-unit import");
   Require(state->runs->back().units=="arbitrary","Arbitrary imported scale became metric");
 }
