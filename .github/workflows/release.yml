@@ -117,6 +117,18 @@ jobs:
           cmake "-DTARGET_PLATFORM=$PLATFORM" "-DWORK_DIR=$PACKAGE_ROOT/.release-work" \
             "-DOUTPUT_DIR=$PACKAGE_ROOT/dist" "-DGUI_SMOKE=$gui_smoke" -P cmake/release/Smoke.cmake
 
+      - name: Verify Ubuntu on a clean runtime-only system
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --mount "type=bind,source=$PACKAGE_ROOT/dist,target=/input,readonly" ubuntu:24.04 bash -euc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends libgl1 libopengl0 libx11-6
+            mkdir -p "/tmp/clean install" "/tmp/user data"
+            tar -xzf /input/Vision-Studio-*-ubuntu24.04-x64.tar.gz -C "/tmp/clean install"
+            XDG_DATA_HOME="/tmp/user data" "/tmp/clean install/Vision Studio/vision_studio" --runtime-check
+            test -f "/tmp/user data/vision-studio/.cache/worker.log"
+          '
+
       - name: Upload verified package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -5,7 +5,7 @@ Extract the whole archive before starting Vision Studio.
 | Package | Start the app |
 | --- | --- |
 | macOS 15+ Apple Silicon or Intel | Open `Vision Studio.app` with Finder. Choose the archive that matches your Mac. |
-| Ubuntu 24.04 x64 | Run `./vision_studio` from the extracted folder in a graphical session with OpenGL 3.2 support. On a minimal desktop, install `libgl1 libx11-6` through apt if those libraries are absent. |
+| Ubuntu 24.04 x64 | Run `./vision_studio` from the extracted folder in a graphical session with OpenGL 3.2 support. For a minimal desktop, run `sudo apt install libgl1 libopengl0 libx11-6`. |
 | Windows x64 | Open `vision_studio.exe` from the extracted folder. Use a graphics driver that supports OpenGL 3.2. Windows N may need the Media Feature Pack for the OpenCV runtime. |
 
 The first packages use an ad hoc macOS signature and are distributed without Apple notarization or a Windows Authenticode signature. Check the archive against `SHA256SUMS.txt` from its GitHub release. See [Apple's app opening instructions](https://support.apple.com/en-us/102445) if Gatekeeper blocks the app.

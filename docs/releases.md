@@ -9,7 +9,7 @@
 | Ubuntu24.04, x64 | `*-ubuntu24.04-x64.tar.gz` | 푼 폴더에서 `./vision_studio` 실행 |
 | Windows x64 | `*-windows-x64.zip` | 푼 폴더의 `vision_studio.exe` 실행 |
 
-OpenGL 3.2를 지원하는 그래픽 드라이버와 데스크톱 세션이 필요합니다. 최소 설치 Ubuntu에서 관련 시스템 라이브러리가 빠져 있다면 `sudo apt install libgl1 libx11-6`을 사용합니다. Windows N의 경우 [Microsoft Media Feature Pack](https://support.microsoft.com/windows/media-feature-pack-for-windows-n-8622b390-4ce6-43c9-9b42-549e5328e407)이 필요할 수 있습니다. macOS에서 Gatekeeper가 첫 실행을 막는 경우 [Apple의 앱 열기 안내](https://support.apple.com/en-us/102445)를 참고합니다.
+OpenGL 3.2를 지원하는 그래픽 드라이버와 데스크톱 세션이 필요합니다. 최소 설치 Ubuntu에서는 `sudo apt install libgl1 libopengl0 libx11-6`으로 시스템 라이브러리를 설치합니다. Windows N의 경우 [Microsoft Media Feature Pack](https://support.microsoft.com/windows/media-feature-pack-for-windows-n-8622b390-4ce6-43c9-9b42-549e5328e407)이 필요할 수 있습니다. macOS에서 Gatekeeper가 첫 실행을 막는 경우 [Apple의 앱 열기 안내](https://support.apple.com/en-us/102445)를 참고합니다.
 
 실행 파일, OpenGL 라이브러리, C++ 계산 모듈과 기본 Python 3.12 런타임이 들어 있습니다. 샘플 데이터와 모델 가중치는 앱의 Datasets/Models에서 선택해 설치합니다. PyTorch 의존 모델은 기본 의존성과 `requirements-models.txt`를 설치한 별도 Python 3.12 환경을 준비하고 `VISION_STUDIO_PYTHON`에 해당 인터프리터 경로를 지정하는 방식으로 사용할 수 있습니다.
 
@@ -34,4 +34,4 @@ git tag -a v0.1.1 -m "Vision Studio 0.1.1"
 git push origin refs/tags/v0.1.1
 ~~~
 
-각 빌드는 고정 해시의 Python·기본 wheels로 CTest를 실행합니다. 완성 파일을 공백이 포함된 새 경로에 풀어 C++ 실행 파일과 두 Python 진입점을 검사하고, Ubuntu에서는 Xvfb로 실제 OpenGL 화면을 캡처합니다. 네 패키지가 모두 통과해야 게시 작업이 열립니다. 게시 작업은 draft에 파일을 올리고 GitHub가 계산한 SHA-256을 다시 확인한 뒤 공개 상태로 전환합니다. 여기서 공개 상태는 저장소에 접근할 수 있는 사람에게 표시되는 상태를 뜻합니다.
+각 빌드는 고정 해시의 Python·기본 wheels로 CTest를 실행합니다. 완성 파일을 공백이 포함된 새 경로에 풀어 C++ 실행 파일과 두 Python 진입점을 검사합니다. Ubuntu에서는 Xvfb로 실제 OpenGL 프레임을 캡처하고, 별도 컨테이너에서 설치 안내에 적은 시스템 라이브러리만 추가해 런타임을 검사합니다. 네 패키지가 모두 통과해야 게시 작업이 열립니다. 게시 작업은 draft에 파일을 올리고 GitHub가 계산한 SHA-256을 다시 확인한 뒤 공개 상태로 전환합니다. 여기서 공개 상태는 저장소에 접근할 수 있는 사람에게 표시되는 상태를 뜻합니다.

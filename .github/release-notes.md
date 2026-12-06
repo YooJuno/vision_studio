@@ -9,4 +9,6 @@ Vision Studio is a native desktop app for camera perception, visual odometry, ma
 
 Extract the complete archive. Open `Vision Studio.app` on macOS, `vision_studio.exe` on Windows or `./vision_studio` in your Ubuntu graphical session. The core runtime is included. For the platform requirements and first launch, see the [release guide](https://github.com/YooJuno/vision_studio/blob/main/docs/releases.md).
 
+On a minimal Ubuntu installation, run `sudo apt install libgl1 libopengl0 libx11-6` before launching.
+
 Compare your archive with `SHA256SUMS.txt`. The current builds use an ad hoc macOS signature and ship without Apple notarization or Windows Authenticode signing.
