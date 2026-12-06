@@ -94,6 +94,7 @@ class DemoSource:
             np.c_[rng.uniform(2,100,1600),rng.choice([-10.,10.],1600),rng.uniform(-1.5,8,1600)]]
         self.colors=rng.integers(75,235,(len(self.landmarks),3)).tolist()
     def time(self,i): return i/self.fps
+    def timestamp_ns(self,i): return round(self.time(i)*1e9)
     def pose(self,i):
         return np.array([i*.32,.5*math.sin(i*.012),0.]) if self.scenario=="drive" else np.zeros(3)
     def frame(self,i):
@@ -150,6 +151,10 @@ class FileSource:
     synthetic=False
     def __init__(self,path):
         root=Path(path).expanduser().resolve()
+        from studio_datasets import detect_source
+        self._adapter=detect_source(root)
+        if self._adapter is not None:
+            return
         self.name,self.cap,self.paths=str(root),None,[]
         self.independent_images=False
         self.vo_supported=True
@@ -161,6 +166,14 @@ class FileSource:
         self.fps,self.times,self.timing_source=10.,None,"assumed 10 Hz"
         self.calibration_source="approximate; load calibrated pinhole intrinsics for measurement"
         directory=root if root.is_dir() else root.parent
+        self.source_manifest={}
+        for folder in [directory,directory.parent,directory.parent.parent]:
+            manifest=folder/"SOURCE.json"
+            if manifest.is_file():
+                data=json.loads(manifest.read_text())
+                if isinstance(data,dict):
+                    self.source_manifest=data
+                break
         if root.is_file() and root.suffix.lower() not in {".png",".jpg",".jpeg",".bmp",".tif",".tiff"}:
             self.cap=cv2.VideoCapture(str(root))
             if not self.cap.isOpened(): raise ValueError("Cannot open video")
@@ -188,7 +201,8 @@ class FileSource:
             self.per_image_calibration=next((folder/"calib" for folder in candidates
                 if (folder/"calib"/(self.paths[0].stem+".txt")).is_file()),None)
             self.independent_images=self.per_image_calibration is not None
-            self.vo_supported=not self.independent_images
+            self.independent_images|=self.source_manifest.get("independent_samples",False) is True
+            self.vo_supported=not self.independent_images and self.source_manifest.get("vo_supported",True) is not False
         image=self.read(0)
         self.height,self.width=image.shape[:2]
         self.k=np.array([[max(self.width,self.height)*.9,0,self.width/2],
@@ -213,12 +227,41 @@ class FileSource:
                 except ValueError: pass
             if self.times is not None: break
         if self.independent_images:
-            self.timing_source="independent KITTI Object samples; index is not a temporal trajectory"
+            self.timing_source="independent sample index; not recorded time"
+        self.timestamps_recorded=self.times is not None and not self.independent_images
+        self.dataset_format=self.source_manifest.get("dataset_format",
+            "kitti_object" if self.per_image_calibration is not None else "video" if self.cap is not None else "image_sequence")
+        self.camera_view=self.source_manifest.get("camera_view","camera")
+        self.vo_unavailable_reason="Independent still-image samples are not an ordered temporal VO sequence" if self.independent_images else ""
+        if self.independent_images and self.calibration_source.startswith("approximate"):
+            self.k=None
+            self.projection=None
+            self.calibration_source="unavailable: independent samples have no camera calibration"
         self.labels=next((p for p in [directory/"label_2",directory.parent/"label_2"] if p.is_dir()),None)
         self.masks=next((p for folder in [directory,directory.parent]
                         for p in [folder/"masks",folder/"semantic_masks",folder/"segmentation"]
                         if p.is_dir()),None)
+        self.semantic_classes={}
+        for folder in [directory,directory.parent]:
+            classes=folder/"classes.json"
+            if classes.is_file():
+                catalog=json.loads(classes.read_text())
+                entries=catalog.get("classes",[]) if isinstance(catalog,dict) else catalog
+                if not isinstance(entries,list):
+                    raise ValueError("Semantic classes.json must contain a classes list")
+                for entry in entries:
+                    if not isinstance(entry,dict) or not isinstance(entry.get("id"),int) or not isinstance(entry.get("name"),str):
+                        raise ValueError("Semantic class entries need integer id and name")
+                    self.semantic_classes[entry["id"]]=dict(entry)
+                break
+    def __getattr__(self,name):
+        adapter=self.__dict__.get("_adapter")
+        if adapter is not None:
+            return getattr(adapter,name)
+        raise AttributeError(name)
     def set_calibration(self,path):
+        if self._adapter is not None:
+            return self._adapter.set_calibration(path)
         if self.per_image_calibration is not None:
             raise ValueError("KITTI Object calibration is bound to each image stem; use its calib/<stem>.txt")
         data=json.loads(Path(path).read_text()); k=np.asarray(data["K"],float)
@@ -256,20 +299,35 @@ class FileSource:
         self.calibration_source=str(path)+":"+key
         self.calibration_key=key
     def frame_calibration(self):
-        return {"K":self.k.tolist(),"projection":self.projection.tolist(),
+        if self._adapter is not None:
+            return self._adapter.frame_calibration()
+        return {"K":None if self.k is None else self.k.tolist(),
+                "projection":None if self.projection is None else self.projection.tolist(),
                 "source":self.calibration_source,"projection_key":self.calibration_key,
                 "width":self.width,"height":self.height,
-                "image_camera":f"camera{self.image_camera}_rectified_optical",
+                "original_camera_model":"pinhole" if self.k is not None else "unknown",
+                "processed_camera_model":"pinhole" if self.k is not None else "unknown",
+                "original_size":[self.width,self.height],"processed_size":[self.width,self.height],
+                "undistortion_applied":False,
+                "image_camera":f"camera{self.image_camera}_rectified_optical" if self.calibration_key else
+                    "image_camera_optical" if self.k is not None else "unknown",
                 "box_frame":"camera_flu",
-                "label_frame":"camera0_rectified_optical" if self.calibration_key else "image_camera_optical",
+                "label_frame":"camera0_rectified_optical" if self.calibration_key else
+                    "image_camera_optical" if self.k is not None else "unknown",
                 "T_image_optical_label_rect":{"translation":self.label_to_image_translation.tolist(),
-                                               "orientation_xyzw":[0.,0.,0.,1.]}}
+                                               "orientation_xyzw":[0.,0.,0.,1.]} if self.calibration_key else None}
     def project_box(self,box):
+        if self._adapter is not None:
+            if self.k is None:
+                raise ValueError("Cannot project a box without camera calibration")
+            return project(corners(box),self.k)
         # Native boxes live in the actual image-camera FLU frame. Convert their
         # corners back to the label frame before applying the preserved full P.
         label_corners=corners(box)-(C@self.label_to_image_translation)
         return project(label_corners,self.k,self.projection)
     def read(self,i):
+        if self._adapter is not None:
+            return self._adapter.read(i)
         if not 0<=i<self.count: raise ValueError("Frame outside source")
         if self.cap is not None:
             if i!=self._next_video_index:
@@ -284,8 +342,17 @@ class FileSource:
         if not self.independent_images and image.shape[:2] != (getattr(self,"height",image.shape[0]),getattr(self,"width",image.shape[1])):
             raise ValueError("Camera frame size changed within the recording")
         return image
-    def time(self,i): return float(self.times[i]) if self.times is not None else i/self.fps
+    def time(self,i):
+        if self._adapter is not None:
+            return self._adapter.time(i)
+        return float(self.times[i]) if self.times is not None else i/self.fps
+    def timestamp_ns(self,i):
+        if self._adapter is not None:
+            return self._adapter.timestamp_ns(i)
+        return round(self.time(i)*1e9)
     def frame(self,i):
+        if self._adapter is not None:
+            return self._adapter.frame(i)
         image,boxes=self.read(i),[]
         if self.per_image_calibration is not None:
             self.height,self.width=image.shape[:2]
@@ -302,8 +369,12 @@ class FileSource:
                               "yaw_rad":-a-math.pi/2,"source":"ground_truth","frame_id":"camera_flu"})
         return image,boxes
     def close(self):
+        if self._adapter is not None:
+            return self._adapter.close()
         if self.cap is not None: self.cap.release()
     def semantic_mask(self,i):
+        if self._adapter is not None:
+            return self._adapter.semantic_mask(i)
         if self.masks is None or not self.paths:
             return None,{"source":None,"kind":"ground_truth","error":"No imported semantic mask for this camera frame"}
         path=self.masks/(self.paths[i].stem+".png")
@@ -315,25 +386,40 @@ class FileSource:
                          "error":"Imported masks must be single-channel class IDs matching camera dimensions"}
         ids=np.unique(mask).tolist()
         return mask,{"source":"provided_mask_annotation","kind":"ground_truth",
-                     "classes":[{"id":int(value),"name":f"class_{value}"} for value in ids],
+                     "classes":[self.semantic_classes.get(int(value),{"id":int(value),"name":f"class_{value}"}) for value in ids],
                      "annotation_path":str(path)}
+    def dataset_metadata(self):
+        if self._adapter is not None:
+            return self._adapter.dataset_metadata()
+        return {"dataset_format":self.dataset_format,"camera_view":self.camera_view,
+                "original_size":[self.width,self.height],"processed_size":[self.width,self.height],
+                "camera_model":"pinhole" if self.k is not None else "unknown",
+                "streams":{"rgb":{"available":True,"count":self.count,"source":"input_camera"},
+                           "semantic_ground_truth":{"available":self.masks is not None,"kind":"provided_annotation"},
+                           "box_ground_truth":{"available":self.labels is not None,"kind":"provided_annotation"}}}
 
 def metadata(s):
-    result={"name":s.name,"count":s.count,"fps":s.fps,"width":s.width,"height":s.height,"K":s.k.tolist(),
+    result={"name":s.name,"count":s.count,"fps":s.fps,"width":s.width,"height":s.height,
+            "K":None if s.k is None else s.k.tolist(),
             "calibration_source":s.calibration_source,"timing_source":s.timing_source,"synthetic":s.synthetic,
             "camera_frame":"camera_flu","box_units":"meters",
             "units":"meters","geometry_source":"synthetic_ground_truth" if s.synthetic else "dataset_annotations",
-            "intrinsics_calibrated":not s.calibration_source.startswith("approximate"),
+            "intrinsics_calibrated":getattr(s,"calibrated",not s.calibration_source.startswith(("approximate","unavailable"))),
             "scenario":getattr(s,"scenario","recording"),
-            "camera_view":"front",
+            "dataset_format":getattr(s,"dataset_format","synthetic" if s.synthetic else "unknown"),
+            "timestamps_recorded":getattr(s,"timestamps_recorded",False),
+            "camera_view":getattr(s,"camera_view","front"),
             "ego_speed_mps":getattr(s,"ego_speed_mps",None),
             "T_vehicle_camera_flu":getattr(s,"T_vehicle_camera_flu",None),
             "scenario_note":"rear object in synthetic 3D ground truth; no rear detector"
                 if getattr(s,"scenario","")=="rear_approach" else ""}
     result["vo_supported"]=getattr(s,"vo_supported",True)
+    result["vo_unavailable_reason"]=getattr(s,"vo_unavailable_reason","")
     result["independent_images"]=getattr(s,"independent_images",False)
     if hasattr(s,"frame_calibration"):
         result["camera_calibration"]=s.frame_calibration()
+    if hasattr(s,"dataset_metadata"):
+        result.update(s.dataset_metadata())
     return result
 
 class VisualOdometry:
@@ -346,11 +432,16 @@ class VisualOdometry:
         self.method,self.k,self.previous,self.index=method,k,None,-1
         self.last_timestamp_ns=None
         self.transform,self.rows,self.orb=np.eye(4),[],cv2.ORB_create(nfeatures=2200)
-    def step(self,image,index,timestamp):
+        self.previous_orb=None
+    def step(self,image,index,timestamp,timestamp_ns=None):
         if index!=self.index+1: raise ValueError("VO requires every frame in order; reset before seeking")
         if not np.isfinite(timestamp):
             raise ValueError("Frame timestamp must be finite")
-        timestamp_ns=round(timestamp*1e9)
+        if timestamp_ns is None:
+            timestamp_ns=round(timestamp*1e9)
+        elif not isinstance(timestamp_ns,(int,np.integer)) or isinstance(timestamp_ns,bool):
+            raise ValueError("Exact timestamp_ns must be an integer")
+        timestamp_ns=int(timestamp_ns)
         if self.last_timestamp_ns is not None and timestamp_ns<=self.last_timestamp_ns:
             raise ValueError("VO timestamps must strictly increase")
         if not isinstance(image,np.ndarray) or image.dtype!=np.uint8 or image.ndim!=3 or image.shape[2]!=3:
@@ -358,11 +449,12 @@ class VisualOdometry:
         if self.previous is not None and image.shape[:2]!=self.previous.shape:
             raise ValueError("VO frame dimensions changed; reset the estimator")
         start=time.perf_counter(); gray=cv2.cvtColor(image,cv2.COLOR_BGR2GRAY)
+        current_orb=self.orb.detectAndCompute(gray,None) if self.method=="orb_vo" else None
         p0,p1=np.empty((0,2),np.float32),np.empty((0,2),np.float32)
         status,inliers="initialized",0
         if self.previous is not None:
             if self.method=="orb_vo":
-                a,da=self.orb.detectAndCompute(self.previous,None); b,db=self.orb.detectAndCompute(gray,None)
+                a,da=self.previous_orb; b,db=current_orb
                 if da is not None and db is not None:
                     pairs=cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(da,db,k=2)
                     matches=[p[0] for p in pairs if len(p)==2 and p[0].distance<.72*p[1].distance]
@@ -395,6 +487,7 @@ class VisualOdometry:
                             self.transform=self.transform@np.linalg.inv(relative); status="tracked"
                             p1=p1[pose_mask.ravel()>0]
         self.previous,self.index,self.last_timestamp_ns=gray,index,timestamp_ns
+        self.previous_orb=current_orb
         r=C@self.transform[:3,:3]@C.T; position=C@self.transform[:3,3]
         row={"frame":index,"timestamp_ns":timestamp_ns,"position":position.tolist(),
              "orientation_xyzw":quaternion(r),"status":status,"inliers":int(inliers),
@@ -414,7 +507,9 @@ def write_run(folder,vo,source):
             # not presented as accepted estimates to trajectory evaluators.
             if not row.get("pose_valid",row["status"] in {"initialized","tracked"}):
                 continue
-            out.write(" ".join(f"{v:.12g}" for v in [row["timestamp_ns"]/1e9,*row["position"],*row["orientation_xyzw"]])+"\n")
+            ns=int(row["timestamp_ns"]); seconds,fraction=divmod(abs(ns),1_000_000_000)
+            stamp=("-" if ns<0 else "")+f"{seconds}.{fraction:09d}"
+            out.write(stamp+" "+" ".join(f"{v:.12g}" for v in [*row["position"],*row["orientation_xyzw"]])+"\n")
     manifest={"schema_version":1,"algorithm":vo.method,"kind":"visual_odometry","units":"arbitrary",
               "pose_convention":"T_world_camera_flu","quaternion_order":"xyzw","ordered_frames":True,
               "source":metadata(source),"frames":vo.rows}

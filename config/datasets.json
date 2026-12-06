@@ -1,0 +1,487 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-12-06",
+  "datasets": [
+    {
+      "id": "camvid_samples",
+      "name": "CamVid — official road segmentation samples",
+      "format": "camvid",
+      "task": "semantic_segmentation",
+      "sensors": [
+        "rgb_camera",
+        "semantic_ground_truth"
+      ],
+      "license": "No explicit dataset license found on the linked sample page; retain attribution and consult the publisher's terms",
+      "homepage": "https://mi.eng.cam.ac.uk/research/projects/VideoRec/CamVid/",
+      "sample_path": ".cache/examples/camvid_samples",
+      "download_command": "python3 python/fetch_examples.py --dataset camvid_samples",
+      "status": "sample_available",
+      "notes": "Three independent official 960x720 raw-image / color-GT pairs from different driving sequences. Converted class IDs follow the official 32-row RGB legend, with Void=30. No capture timestamps, metric calibration or temporal VO are inferred.",
+      "sampler": "camvid",
+      "source": {
+        "base_url": "https://mi.eng.cam.ac.uk/research/projects/VideoRec/CamVid/",
+        "legend": "data/label_colors.txt",
+        "stems": [
+          "0006R0_f02040",
+          "0016E5_00390",
+          "Seq05VD_f00330"
+        ],
+        "expected_sha256": {
+          "data/label_colors.txt": "94a57ee7ff0fa4cbbde35190b0b06bdaf334e1e833ffd57b4bcf28484bdd3bc8",
+          "pr/0006R0_f02040.png": "b280cc6ba3feedb0d77baa0713eb16329653f7094f8cbd65063f9cb49ce14131",
+          "pr/0006R0_f02040_L.png": "a06c397be271ed069edc8411c2fb861783cbd7b5601d36948424fce05fee35b8",
+          "pr/0016E5_00390.png": "3f9283faa82449f5867c7caca9ceacea97ac1ba88abbb39de639c84555f6a5ba",
+          "pr/0016E5_00390_L.png": "948940f4657ba05b03127985414d81863850cbdce3479785303fe67af9873e50",
+          "pr/Seq05VD_f00330.png": "1c2ea95b5ae6b0585e55cc7f9258d1abd842c12638b1086c4ba6c0846d87934c",
+          "pr/Seq05VD_f00330_L.png": "b4ac1b6ef0091f5c2b4ed822b5b6de48ff0fd08eef0e003f04523d552cba254d"
+        }
+      },
+      "classes": [
+        {
+          "id": 0,
+          "name": "Animal",
+          "color_rgb": [
+            64,
+            128,
+            64
+          ]
+        },
+        {
+          "id": 1,
+          "name": "Archway",
+          "color_rgb": [
+            192,
+            0,
+            128
+          ]
+        },
+        {
+          "id": 2,
+          "name": "Bicyclist",
+          "color_rgb": [
+            0,
+            128,
+            192
+          ]
+        },
+        {
+          "id": 3,
+          "name": "Bridge",
+          "color_rgb": [
+            0,
+            128,
+            64
+          ]
+        },
+        {
+          "id": 4,
+          "name": "Building",
+          "color_rgb": [
+            128,
+            0,
+            0
+          ]
+        },
+        {
+          "id": 5,
+          "name": "Car",
+          "color_rgb": [
+            64,
+            0,
+            128
+          ]
+        },
+        {
+          "id": 6,
+          "name": "CartLuggagePram",
+          "color_rgb": [
+            64,
+            0,
+            192
+          ]
+        },
+        {
+          "id": 7,
+          "name": "Child",
+          "color_rgb": [
+            192,
+            128,
+            64
+          ]
+        },
+        {
+          "id": 8,
+          "name": "Column_Pole",
+          "color_rgb": [
+            192,
+            192,
+            128
+          ]
+        },
+        {
+          "id": 9,
+          "name": "Fence",
+          "color_rgb": [
+            64,
+            64,
+            128
+          ]
+        },
+        {
+          "id": 10,
+          "name": "LaneMkgsDriv",
+          "color_rgb": [
+            128,
+            0,
+            192
+          ]
+        },
+        {
+          "id": 11,
+          "name": "LaneMkgsNonDriv",
+          "color_rgb": [
+            192,
+            0,
+            64
+          ]
+        },
+        {
+          "id": 12,
+          "name": "Misc_Text",
+          "color_rgb": [
+            128,
+            128,
+            64
+          ]
+        },
+        {
+          "id": 13,
+          "name": "MotorcycleScooter",
+          "color_rgb": [
+            192,
+            0,
+            192
+          ]
+        },
+        {
+          "id": 14,
+          "name": "OtherMoving",
+          "color_rgb": [
+            128,
+            64,
+            64
+          ]
+        },
+        {
+          "id": 15,
+          "name": "ParkingBlock",
+          "color_rgb": [
+            64,
+            192,
+            128
+          ]
+        },
+        {
+          "id": 16,
+          "name": "Pedestrian",
+          "color_rgb": [
+            64,
+            64,
+            0
+          ]
+        },
+        {
+          "id": 17,
+          "name": "Road",
+          "color_rgb": [
+            128,
+            64,
+            128
+          ]
+        },
+        {
+          "id": 18,
+          "name": "RoadShoulder",
+          "color_rgb": [
+            128,
+            128,
+            192
+          ]
+        },
+        {
+          "id": 19,
+          "name": "Sidewalk",
+          "color_rgb": [
+            0,
+            0,
+            192
+          ]
+        },
+        {
+          "id": 20,
+          "name": "SignSymbol",
+          "color_rgb": [
+            192,
+            128,
+            128
+          ]
+        },
+        {
+          "id": 21,
+          "name": "Sky",
+          "color_rgb": [
+            128,
+            128,
+            128
+          ]
+        },
+        {
+          "id": 22,
+          "name": "SUVPickupTruck",
+          "color_rgb": [
+            64,
+            128,
+            192
+          ]
+        },
+        {
+          "id": 23,
+          "name": "TrafficCone",
+          "color_rgb": [
+            0,
+            0,
+            64
+          ]
+        },
+        {
+          "id": 24,
+          "name": "TrafficLight",
+          "color_rgb": [
+            0,
+            64,
+            64
+          ]
+        },
+        {
+          "id": 25,
+          "name": "Train",
+          "color_rgb": [
+            192,
+            64,
+            128
+          ]
+        },
+        {
+          "id": 26,
+          "name": "Tree",
+          "color_rgb": [
+            128,
+            128,
+            0
+          ]
+        },
+        {
+          "id": 27,
+          "name": "Truck_Bus",
+          "color_rgb": [
+            192,
+            128,
+            192
+          ]
+        },
+        {
+          "id": 28,
+          "name": "Tunnel",
+          "color_rgb": [
+            64,
+            0,
+            64
+          ]
+        },
+        {
+          "id": 29,
+          "name": "VegetationMisc",
+          "color_rgb": [
+            192,
+            192,
+            0
+          ]
+        },
+        {
+          "id": 30,
+          "name": "Void",
+          "color_rgb": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "id": 31,
+          "name": "Wall",
+          "color_rgb": [
+            64,
+            192,
+            0
+          ]
+        }
+      ],
+      "void_class_id": 30,
+      "palette_url": "https://mi.eng.cam.ac.uk/research/projects/VideoRec/CamVid/data/label_colors.txt"
+    },
+    {
+      "id": "tum_fr1_xyz",
+      "name": "TUM Freiburg1 xyz — RGB prefix sample",
+      "format": "tum_rgbd",
+      "task": "rgb_camera_and_trajectory_debugging",
+      "sensors": [
+        "rgb_camera",
+        "camera_pose_ground_truth"
+      ],
+      "license": "CC BY 4.0 (dataset); BSD-2-Clause applies separately to upstream tools",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "homepage": "https://cvg.cit.tum.de/data/datasets/rgbd-dataset",
+      "sample_path": ".cache/examples/tum_fr1_xyz",
+      "download_command": "python3 python/fetch_examples.py --dataset tum_fr1_xyz",
+      "status": "sample_available",
+      "notes": "Bounded TGZ prefix, RGB only: selected archive members are not guaranteed consecutive captures. Original decimal timestamp strings and separate official camera ground truth are retained. Depth exists upstream but is not downloaded. Actual published FR1 RGB K+D are supplied for explicit undistortion; no RGB-D/VIO result is claimed.",
+      "sampler": "tum_prefix",
+      "source": {
+        "archive_url": "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz",
+        "groundtruth_url": "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz-groundtruth.txt",
+        "formats_url": "https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats",
+        "archive_root": "rgbd_dataset_freiburg1_xyz",
+        "prefix_bytes": 8388608,
+        "max_frames": 12,
+        "prefix_sha256": "0e661cbbd64da581b62871c2a68d16e753033184635ea30fb5247c179cde3a07",
+        "archive_bytes": 448204271,
+        "groundtruth_sha256": "aac0319a6ef4e1cdf61e779d2152b95aa7e9f7b1749d6d18717b43ddabffede2"
+      }
+    },
+    {
+      "id": "kitti_object_single",
+      "name": "KITTI Object — real street / official 3D ground truth",
+      "format": "kitti_object",
+      "task": "camera_3d_box_projection",
+      "sensors": [
+        "rgb_camera",
+        "3d_box_ground_truth"
+      ],
+      "license": "CC BY-NC-SA 3.0",
+      "license_url": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+      "homepage": "https://www.cvlibs.net/datasets/kitti/eval_object.php?obj_benchmark=3d",
+      "sample_path": ".cache/examples/kitti_object_single",
+      "download_command": "",
+      "status": "sample_available",
+      "notes": "Existing local stem000013, original image_2/label_2/per-image calibration. Independent sample; VO and temporal tracking are disabled. The new downloader does not re-download this legacy fixture. No raw dataset files are bundled in Git."
+    },
+    {
+      "id": "kitti_raw_0005",
+      "name": "KITTI Raw 0005 — calibrated road-camera prefix",
+      "format": "kitti_raw",
+      "task": "monocular_vo_debugging",
+      "sensors": [
+        "rgb_camera"
+      ],
+      "license": "CC BY-NC-SA 3.0",
+      "license_url": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+      "homepage": "https://www.cvlibs.net/datasets/kitti/raw_data.php",
+      "sample_path": ".cache/examples/kitti_raw_0005",
+      "download_command": "",
+      "status": "sample_available",
+      "notes": "Existing local 8-frame camera02 prefix (0.723s), original daily calibration and exact camera timestamps. No LiDAR, IMU or object labels in this subset. The new downloader does not re-download this legacy fixture."
+    },
+    {
+      "id": "euroc_mh01",
+      "name": "EuRoC MAV — stereo / IMU research reference",
+      "format": "euroc",
+      "task": "stereo_visual_inertial_odometry",
+      "sensors": [
+        "stereo_monochrome",
+        "imu",
+        "motion_ground_truth"
+      ],
+      "license": "Official ETH record: In Copyright — Non-Commercial Use Permitted (rights statement)",
+      "license_url": "https://rightsstatements.org/page/InC-NC/1.0/",
+      "homepage": "https://projects.asl.ethz.ch/datasets/euroc-mav/",
+      "sample_path": "",
+      "download_command": "",
+      "status": "reference",
+      "notes": "Official ETH download routes returned HTTP500/416 and the legacy ASL server timed out during this check. No usable payload was acquired and no dataset is silently replaced with a mirror. Expected ASL format: mav0/cam0,cam1,imu0 data.csv + sensor.yaml; ns timestamps, stereo20Hz and IMU200Hz; camera–IMU extrinsics must be honored.",
+      "source": {
+        "record_url": "https://www.research-collection.ethz.ch/items/bcaf173e-5dac-484b-bc37-faf97a594f1f",
+        "archive_url": "https://www.research-collection.ethz.ch/bitstreams/7b2419c1-62b5-4714-b7f8-485e5fe3e5fe/download"
+      }
+    },
+    {
+      "id": "nuscenes",
+      "name": "nuScenes — surround camera / 3D tracking reference",
+      "format": "nuscenes",
+      "task": "multi_camera_bev_and_tracking",
+      "sensors": [
+        "surround_rgb_cameras",
+        "lidar",
+        "radar",
+        "ego_pose"
+      ],
+      "license": "Official nuScenes Terms of Use; account and license acceptance required",
+      "homepage": "https://www.nuscenes.org/nuscenes",
+      "sample_path": "",
+      "download_command": "",
+      "status": "reference",
+      "notes": "Not downloaded or imported. Official devkit requires account sign-in and accepted Terms of Use. An adapter must preserve calibrated_sensor/ego_pose/sample_data time and sensor transforms, handle camera synchronization explicitly, and distinguish LiDAR segmentation from camera-pixel semantic labels.",
+      "documentation_url": "https://github.com/nutonomy/nuscenes-devkit/blob/master/README.md"
+    },
+    {
+      "id": "argoverse2_sensor",
+      "name": "Argoverse 2 Sensor — panoramic driving reference",
+      "format": "argoverse2",
+      "task": "surround_camera_3d_perception",
+      "sensors": [
+        "ring_rgb_cameras",
+        "stereo_rgb_cameras",
+        "lidar",
+        "ego_pose"
+      ],
+      "license": "Consult official Argoverse dataset terms; SDK license is separate",
+      "homepage": "https://argoverse.github.io/user-guide/datasets/sensor.html",
+      "sample_path": "",
+      "download_command": "",
+      "status": "reference",
+      "notes": "Not downloaded or imported. Official Sensor docs describe7ring+2stereo cameras with undistorted images, intrinsics/extrinsics and 6DOF poses. Import requires original Feather calibration/annotations and ns timestamps, plus egovehicle_SE3_sensor/city_SE3_egovehicle handling. Full logs exceed the small-example transfer budget; no authenticated download was attempted."
+    },
+    {
+      "id": "bdd100k",
+      "name": "BDD100K — road segmentation / tracking reference",
+      "format": "bdd100k",
+      "task": "drivable_space_semantic_instance_video_segmentation",
+      "sensors": [
+        "rgb_driving_video",
+        "task_specific_annotations"
+      ],
+      "license": "Dataset distribution terms must be checked separately; official toolkit is BSD-3-Clause",
+      "homepage": "https://github.com/bdd100k/bdd100k",
+      "sample_path": "",
+      "download_command": "",
+      "status": "reference",
+      "notes": "Not downloaded or imported. Useful for lane/drivable-area, semantic/instance and video tracking experiments across conditions. Obtain the chosen task split through the official distribution and retain its ontology, frame/timestamp association and ignore IDs. No metric camera calibration or 3D boxes are inferred from 2D task annotations; download authentication availability was not verified."
+    },
+    {
+      "id": "woodscape",
+      "name": "WoodScape — surround fisheye segmentation reference",
+      "format": "woodscape",
+      "task": "fisheye_surround_semantic_instance_perception",
+      "sensors": [
+        "front_rear_left_right_fisheye",
+        "task_specific_annotations",
+        "camera_calibration"
+      ],
+      "license": "Official repository: proprietary data license; MIT applies separately to code",
+      "homepage": "https://github.com/valeoai/WoodScape",
+      "sample_path": "",
+      "download_command": "",
+      "status": "reference",
+      "notes": "Not downloaded or imported. Official repository links publisher Google Drive files and a separate proprietary data license. Requires original fisheye polynomial/intrinsics/extrinsics and per-camera IDs; a pinhole K alone is insufficient. The10-class semantic mapping and instance polygons differ; nominal previous frames do not establish synchronized AVM video automatically."
+    }
+  ]
+}

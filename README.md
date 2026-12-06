@@ -12,7 +12,7 @@
 
 | 작업 | 제공 범위 |
 | --- | --- |
-| 입력 | 동영상, 이미지 시퀀스, KITTI 카메라 폴더, 보정값과 시간 정보 |
+| 입력 | 동영상, 이미지 시퀀스, KITTI, EuRoC MAV, TUM RGB-D, CamVid 정답 마스크 |
 | 카메라·3D 확인 | 같은 프레임의 영상과 카메라 좌표계 3D 박스, 시점 회전과 탑뷰 |
 | 정답 라벨 | 합성 예제와 KITTI 3D 정답 박스 표시. 정답과 모델 예측을 구분 |
 | Visual odometry | ORB 또는 KLT 대응점 + essential matrix를 사용하는 두 가지 실행 가능한 기준선 |
@@ -20,6 +20,7 @@
 | 객체 추적 | 제공된 3D 박스의 CV-greedy 연관과 생성한 ID. 원본 박스의 정답 ID를 추적 결과로 사용하지 않음 |
 | 궤적 | TUM 형식 불러오기·내보내기, 알고리즘별 궤적과 실행 기록 |
 | 실험 기록 | 입력, 보정·시간 정보, 프레임별 상태와 처리 시간, 거리 단위가 포함된 실행 manifest |
+| 데이터셋·성능 | 로컬 샘플을 여는 Datasets 탭, 단계별 시간·캐시·전송량, 재현 가능한 benchmark CLI |
 
 기본 합성 장면의 박스와 카메라 위치는 **생성한 정답 데이터**다. 학습 모델의 검출 결과나 SLAM이 복원한 지도처럼 표시하지 않는다. 실제 이미지의 3D 박스는 입력에 해당 정답 라벨이 있을 때만 나타난다.
 
@@ -92,7 +93,19 @@ Windows는 Visual Studio의 C++ 빌드 도구와 고정된 vcpkg baseline을 사
 
 자기 영상이나 이미지 폴더를 열 수 있다. KITTI 카메라 데이터에서는 이미지 폴더, 카메라 보정 파일, 대응하는 3D 라벨을 함께 사용한다. 데이터셋마다 이미지·라벨·보정 파일 구성이 다르므로 [입력과 좌표계](docs/data-contract.md)를 먼저 확인한다.
 
+`Datasets` 탭은 [데이터셋 카탈로그](config/datasets.json)의 로컬 샘플과 공식 출처를 보여 준다. CamVid의 도로 영상·정답 분할과 TUM의 RGB 샘플은 다음 명령으로 작은 크기만 받아 재현할 수 있다. 원본은 `.cache/examples`에 두며 저장소에 넣지 않는다.
+
+~~~sh
+python3 python/fetch_examples.py --list
+python3 python/fetch_examples.py --dataset camvid_samples
+python3 python/fetch_examples.py --dataset tum_fr1_xyz
+~~~
+
+[샘플의 구성과 제한](docs/datasets.md)을 확인한다. CamVid 샘플은 독립 이미지이고, TUM 샘플은 연속성이 보장되지 않는 RGB 일부이며 depth 픽셀은 포함하지 않는다. EuRoC 로더는 제공하지만 이번 공식 서버 확인에서는 실제 샘플을 확보하지 못했다. IMU·depth·GT의 입력 상태와 내장 단안 VO가 실제 사용하는 센서를 구분해 표시한다.
+
 보정 파일을 찾지 못한 입력에는 근사 내부 파라미터라는 상태를 표시한다. 측정과 비교에는 해당 해상도에서 보정한 핀홀 카메라 파라미터를 제공한다. 현재 VO 입력은 왜곡을 제거한 핀홀 영상이다.
+
+EuRoC·TUM 어댑터는 인덱스의 원본 나노초 시간과 보정 출처를 보존한다. 지원하는 radtan·equidistant 모델은 왜곡 보정한 영상과 그에 맞는 K를 함께 제공한다. 지원하지 않는 모델이나 보정이 없는 명시적 데이터셋 입력은 VO를 비활성화한다. 미리보기의 640·960·1280px 선택은 화면 전송 크기만 바꾸고 알고리즘 입력 해상도는 유지한다.
 
 실제 데이터셋과 모델 가중치는 저장소에 포함하지 않는다. [KITTI](https://www.cvlibs.net/datasets/kitti/)와 [nuScenes](https://www.nuscenes.org/) 등은 각각의 원본 데이터 이용 조건을 따른다.
 
@@ -106,10 +119,13 @@ ctest --test-dir build --output-on-failure
 
 [성능 측정 기준](docs/performance.md)은 뷰어 FPS, 처리 시간, 전체 지연을 따로 기록한다. 그래픽 API 이름만으로 다른 구현보다 빠르다고 주장하지 않는다.
 
+같은 프레임을 다시 표시할 때는 원본 영상 한 장과 최대 두 개의 분할 마스크를 재사용한다. 순차 ORB VO는 이전 프레임 특징점을 재사용한다. [측정 결과와 재현 명령](docs/performance.md)에 새 프레임 처리와 같은 프레임 재검토의 비교를 구분해 기록한다.
+
 ## 구조와 다음 단계
 
 - [LiDAR Studio와의 통합 경계](docs/integration.md)
 - [데이터·좌표계·궤적 계약](docs/data-contract.md)
+- [공식 데이터셋과 작은 샘플](docs/datasets.md)
 - [빌드와 실행](docs/building.md)
 - [성능 측정](docs/performance.md)
 

@@ -86,7 +86,7 @@ class KittiProjectionTests(unittest.TestCase):
             engine=Engine()
             result,_=engine.handle({"op":"open","path":str(root)})
             self.assertFalse(result["source"]["vo_supported"])
-            with self.assertRaisesRegex(ValueError,"independent samples"):
+            with self.assertRaisesRegex(ValueError,"[Ii]ndependent.*samples"):
                 engine.handle({"op":"vo_start","algorithm":"orb_vo"})
             frame,pixels=engine.handle({"op":"frame","index":0})
             self.assertEqual(frame["camera_calibration"]["projection_key"],"P2")

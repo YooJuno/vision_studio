@@ -1,0 +1,449 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-12-06",
+  "environment": {
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu": "Apple M1 Pro",
+    "python": "3.12.5",
+    "opencv": "4.11.0",
+    "opencv_threads": 8,
+    "numpy": "2.0.2",
+    "torch": "2.6.0",
+    "torchvision": "0.21.0"
+  },
+  "measurement_note": "Single-machine exploratory measurements. First request is not an OS-cold-cache measurement. No native rendering, display latency or accuracy claim.",
+  "repeated_frame": {
+    "boundary": "Engine.handle wall time; excludes JSON serialization, IPC and rendering",
+    "source": "kitti_raw_0005",
+    "input_fingerprint": "09a82328b25f6c5cffec401c1514292ca9794e4eccaffa30b19629e7f8fcd440",
+    "source_dimensions": [
+      1242,
+      375
+    ],
+    "preview_dimensions": [
+      960,
+      290
+    ],
+    "frame_index": 0,
+    "overlays": true,
+    "warm_samples_per_model": 8,
+    "source_changed_during_measurement": false,
+    "baseline_source_hashes": {
+      "studio_worker.py": "04b2d70f8ab5389562b9025e8396ed79e04ec0b871734b4fac08e7f3b066b721",
+      "studio_core.py": "8a65da6c2cf27040348399b3aa6d2c2a1091b157dfc9340f35f9c8568181f537",
+      "studio_segmentation.py": "b060aaf82bcd0cd8b7dc6093b72c67cc8f9380069cd3962c094bb0082206d852",
+      "studio_tracking.py": "619c931292c67c1164da18b6e9bc2b5f4962ceed10e061908431d492cd4a2f42"
+    },
+    "optimized_source_hashes": {
+      "studio_adas.py": "b65b3d0e4038aedac05529e42ae53cea653fabe83bd6d619fe1365cf1916fd52",
+      "studio_core.py": "969ff1354a0b0f198d315425f21da38405e5cdf42c654c8d460f218cb784093c",
+      "studio_datasets.py": "ea6db740ecd9776443822368618230d1fe02846defa0c3027154fe7b058a5976",
+      "studio_segmentation.py": "adc34daf0c2bbe7f025c2f401074da999fe9c811196272ca285c500048808ce2",
+      "studio_tracking.py": "619c931292c67c1164da18b6e9bc2b5f4962ceed10e061908431d492cd4a2f42",
+      "studio_worker.py": "fba0c67a552a4102aaec6688d9cd0ebec2300a7a54752c899ede9cca04f90786"
+    },
+    "baseline_revision": "883b25889b18a2a2a6fb1bc087d7fe64194f15d9",
+    "optimized_base_revision": "883b25889b18a2a2a6fb1bc087d7fe64194f15d9",
+    "note": "Optimized working-tree hashes include last-frame decode/temporal/model-mask caching and byte-mask palette lookup. Cache speedups apply to reviewing the same frame.",
+    "models": [
+      {
+        "model": "rgb",
+        "baseline": {
+          "first_ms": 11.42212498234585,
+          "warm_samples_ms": [
+            9.746208001160994,
+            9.73387499107048,
+            9.88395800231956,
+            9.531457995763049,
+            9.881292004138231,
+            10.155625001061708,
+            9.745332994498312,
+            10.185332997934893
+          ],
+          "warm_p50_ms": 9.813750002649613,
+          "warm_p95_ms": 10.174935199029278,
+          "tracking_epochs": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ]
+        },
+        "optimized": {
+          "first_ms": 10.192041983827949,
+          "warm_samples_ms": [
+            1.9204580166842788,
+            1.9850000098813325,
+            1.9638749945443124,
+            1.8477910198271275,
+            1.875291985925287,
+            1.959999994141981,
+            1.9008329836651683,
+            1.658499997574836
+          ],
+          "warm_p50_ms": 1.9106455001747236,
+          "warm_p95_ms": 1.9776062545133755,
+          "tracking_epochs": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3
+          ],
+          "stage_warm_p50_ms": {
+            "decode": 0.0005415058694779873,
+            "overlay_resize": 1.7019165097735822,
+            "rgba_pack": 0.1607704907655716,
+            "segmentation": 0.00010400253813713789,
+            "tracking_adas": 0.0004169996827840805,
+            "vo": 8.300412446260452e-05
+          },
+          "cache_hits": {
+            "frame_cache_hit": 8,
+            "temporal_cache_hit": 8,
+            "segmentation_cache_hit": 0
+          },
+          "max_cache_bytes": 1397250
+        }
+      },
+      {
+        "model": "pphumanseg",
+        "baseline": {
+          "first_ms": 58.36354201892391,
+          "warm_samples_ms": [
+            29.696500016143546,
+            28.54541697888635,
+            30.514666985254735,
+            29.249083978356794,
+            29.628749995026737,
+            29.57149999565445,
+            31.884958007140085,
+            32.511500001419336
+          ],
+          "warm_p50_ms": 29.66262500558514,
+          "warm_p95_ms": 32.2922103034216,
+          "tracking_epochs": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ]
+        },
+        "optimized": {
+          "first_ms": 45.465583010809496,
+          "warm_samples_ms": [
+            2.3496249923482537,
+            2.2807089844718575,
+            2.2684579889755696,
+            2.487250021658838,
+            2.343000000109896,
+            2.305250003701076,
+            2.136166993295774,
+            2.1987080108374357
+          ],
+          "warm_p50_ms": 2.2929794940864667,
+          "warm_p95_ms": 2.4390812614001334,
+          "tracking_epochs": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3
+          ],
+          "stage_warm_p50_ms": {
+            "decode": 0.0008545030141249299,
+            "overlay_resize": 1.5701045049354434,
+            "rgba_pack": 0.13762549497187138,
+            "segmentation": 0.5268749955575913,
+            "tracking_adas": 0.0006045011105015874,
+            "vo": 8.399365469813347e-05
+          },
+          "cache_hits": {
+            "frame_cache_hit": 8,
+            "temporal_cache_hit": 8,
+            "segmentation_cache_hit": 8
+          },
+          "max_cache_bytes": 1863000
+        }
+      },
+      {
+        "model": "deeplabv3_mobilenet",
+        "baseline": {
+          "first_ms": 3153.4486669988837,
+          "warm_samples_ms": [
+            527.0407499920111,
+            550.3627909929492,
+            535.921332979342,
+            545.9542919998057,
+            532.8288750024512,
+            542.5204999919515,
+            539.0604579879437,
+            540.5316669784952
+          ],
+          "warm_p50_ms": 539.7960624832194,
+          "warm_p95_ms": 548.819816345349,
+          "tracking_epochs": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ]
+        },
+        "optimized": {
+          "first_ms": 2122.890416008886,
+          "warm_samples_ms": [
+            2.479167014826089,
+            2.478750015143305,
+            2.2680000110995024,
+            2.619959006551653,
+            2.6670829975046217,
+            2.096957992762327,
+            2.2614169865846634,
+            2.5424580089747906
+          ],
+          "warm_p50_ms": 2.478958514984697,
+          "warm_p95_ms": 2.6505896006710827,
+          "tracking_epochs": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3,
+            3
+          ],
+          "stage_warm_p50_ms": {
+            "decode": 0.0009169889381155372,
+            "overlay_resize": 1.5554994897684082,
+            "rgba_pack": 0.12385399895720184,
+            "segmentation": 0.5586665065493435,
+            "tracking_adas": 0.0006460031727328897,
+            "vo": 0.00012500095181167126
+          },
+          "cache_hits": {
+            "frame_cache_hit": 8,
+            "temporal_cache_hit": 8,
+            "segmentation_cache_hit": 8
+          },
+          "max_cache_bytes": 1863000
+        }
+      }
+    ]
+  },
+  "ordered_kitti_frames": {
+    "boundary": "Engine.handle wall time; excludes JSON serialization, IPC and rendering",
+    "source": "kitti_raw_0005",
+    "frames": 8,
+    "first_frame_separate": true,
+    "warm_frames": 7,
+    "span_ms": 723.172864,
+    "note": "Frames 0..7 consumed once, no wrapping. Optional models perform fresh inference; all cache hit counts are zero.",
+    "models": [
+      {
+        "model": "rgb",
+        "first_ms": 10.252499982016161,
+        "warm_samples_ms": [
+          10.687292000511661,
+          9.84691598569043,
+          9.804375004023314,
+          10.298082983354107,
+          9.59666701965034,
+          9.735708008520305,
+          9.611374989617616
+        ],
+        "warm_p50_ms": 9.804375004023314,
+        "warm_p95_ms": 10.570529295364395,
+        "stage_warm_p50_ms": {
+          "decode": 8.039541018661112,
+          "overlay_resize": 1.6001250187400728,
+          "rgba_pack": 0.13920798664912581,
+          "segmentation": 0.000166997779160738,
+          "tracking_adas": 0.010541989468038082,
+          "vo": 8.399365469813347e-05
+        },
+        "cache_hits": {
+          "frame_cache_hit": 0,
+          "temporal_cache_hit": 0,
+          "segmentation_cache_hit": 0
+        },
+        "failure_count": 0
+      },
+      {
+        "model": "pphumanseg",
+        "first_ms": 42.98095798003487,
+        "warm_samples_ms": [
+          25.829042016994208,
+          26.13770798780024,
+          24.209583003539592,
+          23.74895798857324,
+          24.849999987054616,
+          24.669792008353397,
+          25.903790985466912
+        ],
+        "warm_p50_ms": 24.849999987054616,
+        "warm_p95_ms": 26.067532887100242,
+        "stage_warm_p50_ms": {
+          "decode": 7.981709000887349,
+          "overlay_resize": 1.5960829914547503,
+          "rgba_pack": 0.19325001630932093,
+          "segmentation": 14.785541978199035,
+          "tracking_adas": 0.01620801049284637,
+          "vo": 0.00020899460650980473
+        },
+        "cache_hits": {
+          "frame_cache_hit": 0,
+          "temporal_cache_hit": 0,
+          "segmentation_cache_hit": 0
+        },
+        "failure_count": 0
+      },
+      {
+        "model": "deeplabv3_mobilenet",
+        "first_ms": 653.9216669916641,
+        "warm_samples_ms": [
+          516.6600410011597,
+          502.4357500078622,
+          496.6549999953713,
+          501.38825000612997,
+          501.99733398039825,
+          519.1360829921905,
+          500.77508299727924
+        ],
+        "warm_p50_ms": 501.99733398039825,
+        "warm_p95_ms": 518.3932703948813,
+        "stage_warm_p50_ms": {
+          "decode": 8.29099997645244,
+          "overlay_resize": 1.6334590036422014,
+          "rgba_pack": 0.1327920181211084,
+          "segmentation": 491.9404169777408,
+          "tracking_adas": 0.017000013031065464,
+          "vo": 0.00020800507627427578
+        },
+        "cache_hits": {
+          "frame_cache_hit": 0,
+          "temporal_cache_hit": 0,
+          "segmentation_cache_hit": 0
+        },
+        "failure_count": 0
+      }
+    ]
+  },
+  "orb_predecoded_comparison": {
+    "schema_version": 1,
+    "boundary": "VisualOdometry.step wall time; predecoded identical synthetic frames; excludes source generation, IPC and rendering",
+    "frames": 30,
+    "replays": 5,
+    "seed": 0,
+    "opencv_threads": 8,
+    "original_git_revision": "883b25889b18a2a2a6fb1bc087d7fe64194f15d9",
+    "original_core_sha256": "8a65da6c2cf27040348399b3aa6d2c2a1091b157dfc9340f35f9c8568181f537",
+    "optimized_core_sha256": "1b7bbb93db7aa88e547ec2bc279765129287c748b4cb6760853ead6cc593f777",
+    "input_sha256": "96a180045c33c48a346072ca064b5fc6bfcb7eef98ba7a8abab6f7b1f093e3c5",
+    "results": {
+      "baseline": {
+        "total_samples_ms": [
+          975.2733749919571,
+          880.7972090144176,
+          883.9632919989526,
+          881.1967499786988,
+          894.6425409812946
+        ],
+        "total_p50_ms": 883.9632919989526,
+        "warm_step_p50_ms": 30.47658398281783,
+        "warm_step_p95_ms": 31.374975206563246,
+        "accepted_poses": [
+          30,
+          30,
+          30,
+          30,
+          30
+        ],
+        "status_counts": {
+          "initialized": 1,
+          "tracked": 29
+        }
+      },
+      "optimized": {
+        "total_samples_ms": [
+          637.9656660137698,
+          622.8145410132129,
+          631.8060829944443,
+          625.4150829918217,
+          624.5847080135718
+        ],
+        "total_p50_ms": 625.4150829918217,
+        "warm_step_p50_ms": 21.259791014017537,
+        "warm_step_p95_ms": 22.660566587001085,
+        "accepted_poses": [
+          30,
+          30,
+          30,
+          30,
+          30
+        ],
+        "status_counts": {
+          "initialized": 1,
+          "tracked": 29
+        }
+      }
+    },
+    "outputs": {
+      "max_abs_position_difference": 0.0,
+      "max_abs_quaternion_difference": 0.0,
+      "all_statuses_equal": true,
+      "all_inliers_equal": true
+    },
+    "source_changed_during_measurement": false
+  },
+  "orb_cli_reproduction": {
+    "baseline_core_sha256": "8a65da6c2cf27040348399b3aa6d2c2a1091b157dfc9340f35f9c8568181f537",
+    "optimized_core_sha256": "45d5f39199ea5f5da44a95dc88bae6289d8e983eb7c6ddc377715d61db2ebf35",
+    "comparison": {
+      "input_id": "demo:drive",
+      "settings": {
+        "mode": "vo",
+        "view": "rgb",
+        "algorithm": "orb_vo",
+        "effective_frames": 30,
+        "samples": 8,
+        "warmup": 0,
+        "passes": 5,
+        "frame_index": 0,
+        "overlays": true,
+        "image": false,
+        "preview_width": 960,
+        "transport": "engine",
+        "seed": 0,
+        "predecoded_vo": true
+      },
+      "comparable": true,
+      "baseline_p50_ms": 30.469999997876585,
+      "current_p50_ms": 21.336207981221378,
+      "p50_speedup": 1.4280888161895555,
+      "payloads_equal": true,
+      "max_abs_position_difference": 0.0,
+      "max_abs_quaternion_difference": 0.0,
+      "pose_statuses_equal": true
+    }
+  }
+}

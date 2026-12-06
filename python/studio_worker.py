@@ -1,7 +1,9 @@
 """Persistent worker: little-endian uint32 JSON size, JSON, optional RGBA bytes."""
 import json
+from collections import OrderedDict
 import struct
 import sys
+import time
 import traceback
 from pathlib import Path
 import cv2
@@ -27,7 +29,28 @@ class Engine:
         self.segmenter=None
         self.deeplab_segmenter=None
         self.last_evaluated_index=None
+        self.clear_cache()
+    def clear_cache(self):
+        # One decoded frame and at most two masks; long recordings cannot grow
+        # this cache. Render overlays always use a copy of the original pixels.
+        self.cached_index=None
+        self.cached_frame=None
+        self.mask_cache=OrderedDict()
+        self.cached_temporal=None
+    def frame(self,index):
+        hit=self.cached_index==index and self.cached_frame is not None
+        if not hit:
+            self.cached_frame=None
+            self.cached_index=None
+            self.mask_cache.clear()
+            self.cached_frame=self.source.frame(index)
+            self.cached_index=index
+        return *self.cached_frame,hit
+    def cache_bytes(self):
+        size=0 if self.cached_frame is None else self.cached_frame[0].nbytes
+        return int(size+sum(mask.nbytes for mask,_ in self.mask_cache.values()))
     def handle(self,r):
+        started=time.perf_counter()
         op=r["op"]
         if op in {"demo","open"}:
             new=DemoSource(r.get("scenario","drive")) if op=="demo" else FileSource(r["path"])
@@ -36,6 +59,7 @@ class Engine:
             self.adas.reset()
             self.tracker.reset()
             self.last_evaluated_index=None
+            self.clear_cache()
             return {"source":metadata(new)},None
         if op=="import_tum":
             units=r.get("units","arbitrary")
@@ -50,6 +74,7 @@ class Engine:
             result=install_model(model=model)
             self.segmenter=None
             self.deeplab_segmenter=None
+            self.mask_cache.clear()
             return {"segmentation":result},None
         if op=="segmentation_status":
             model=r.get("model","pphumanseg")
@@ -64,14 +89,20 @@ class Engine:
             self.adas.reset("calibration_changed")
             self.tracker.reset("calibration_changed")
             self.last_evaluated_index=None
+            self.clear_cache()
             return {"source":metadata(self.source)},None
         if op=="vo_start":
             if not getattr(self.source,"vo_supported",True):
-                raise ValueError("KITTI Object images are independent samples, not an ordered temporal VO sequence")
+                if getattr(self.source,"vo_unavailable_reason",""):
+                    raise ValueError(self.source.vo_unavailable_reason)
+                if getattr(self.source,"independent_images",False):
+                    raise ValueError("These inputs are independent samples, not an ordered temporal VO sequence")
+                raise ValueError("VO requires a supported, calibrated pinhole camera; inspect calibration metadata")
             self.vo=VisualOdometry(r["algorithm"],self.source.k)
             self.adas.reset("ordered_vo_run")
             self.tracker.reset("ordered_vo_run")
             self.last_evaluated_index=None
+            self.cached_temporal=None
             return {"algorithm":self.vo.method,"units":"arbitrary"},None
         if op=="vo_finish":
             if self.vo is None or not self.vo.rows: raise ValueError("No VO run to export")
@@ -116,45 +147,72 @@ class Engine:
             raise ValueError("Unknown camera view")
         if requested_view=="segmentation" and r.get("segmentation_model","annotation") not in {"annotation",*MODEL_SPECS}:
             raise ValueError("Unknown segmentation model")
+        preview_width=r.get("preview_width",960)
+        if not isinstance(preview_width,int) or isinstance(preview_width,bool) or not 320<=preview_width<=1920:
+            raise ValueError("Preview width must be an integer between 320 and 1920")
         i=r["index"]
         if not 0<=i<self.source.count: raise ValueError("Frame outside source")
-        image,boxes=self.source.frame(i)
-        timestamp_ns=round(self.source.time(i)*1e9)
+        stage=time.perf_counter()
+        image,boxes,frame_hit=self.frame(i)
+        stages={"decode":(time.perf_counter()-stage)*1000}
+        timestamp_ns=self.source.timestamp_ns(i) if hasattr(self.source,"timestamp_ns") else round(self.source.time(i)*1e9)
         result={"index":i,"timestamp_ns":timestamp_ns,"boxes":boxes,
+                "relative_time_s":self.source.time(i),
+                "overlays":bool(r.get("overlays",True)),
+                "segmentation_model":r.get("segmentation_model","annotation"),
                 "scenario":getattr(self.source,"scenario","recording"),
-                "camera_view":"front",
+                "camera_view":getattr(self.source,"camera_view","front"),
                 "ego_speed_mps":getattr(self.source,"ego_speed_mps",None),
                 "T_vehicle_camera_flu":getattr(self.source,"T_vehicle_camera_flu",None)}
         if hasattr(self.source,"frame_calibration"):
             result["camera_calibration"]=self.source.frame_calibration()
         points=[]
+        stage=time.perf_counter()
         if op=="vo_step":
             if self.vo is None: raise ValueError("Start VO first")
-            result["pose"],points=self.vo.step(image,i,self.source.time(i))
+            result["pose"],points=self.vo.step(image,i,self.source.time(i),timestamp_ns=timestamp_ns)
+        stages["vo"]=(time.perf_counter()-stage)*1000
         if self.source.synthetic: result["ground_truth_position"]=self.source.pose(i).tolist()
-        if op=="frame" and self.last_evaluated_index!=i-1:
-            self.adas.reset("preview_seek")
-            self.tracker.reset("preview_seek")
-        if getattr(self.source,"independent_images",False):
-            self.tracker.reset("independent_images")
-            result["tracking"]=self.tracker.info("suppressed")
+        stage=time.perf_counter()
+        temporal_hit=self.last_evaluated_index==i and self.cached_temporal is not None
+        if temporal_hit:
+            result.update(self.cached_temporal)
         else:
-            result["tracks"],result["tracking"]=self.tracker.update(boxes,timestamp_ns,units="meters")
-        result["events"],result["event_state"]=self.adas.update(
-            timestamp_ns,boxes,result["ego_speed_mps"],result["T_vehicle_camera_flu"],
-            units="meters",source="synthetic_ground_truth" if self.source.synthetic else "ground_truth")
+            if op=="frame" and self.last_evaluated_index!=i-1:
+                self.adas.reset("preview_seek")
+                self.tracker.reset("preview_seek")
+            if getattr(self.source,"independent_images",False):
+                self.tracker.reset("independent_images")
+                result["tracking"]=self.tracker.info("suppressed")
+            else:
+                result["tracks"],result["tracking"]=self.tracker.update(boxes,timestamp_ns,units="meters")
+            result["events"],result["event_state"]=self.adas.update(
+                timestamp_ns,boxes,result["ego_speed_mps"],result["T_vehicle_camera_flu"],
+                units="meters",source="synthetic_ground_truth" if self.source.synthetic else "ground_truth")
+            self.cached_temporal={key:result[key] for key in ("tracks","tracking","events","event_state") if key in result}
+        stages["tracking_adas"]=(time.perf_counter()-stage)*1000
         self.last_evaluated_index=i
         if op=="vo_step":
             # This row is also owned by vo.rows; reports keep the exact
             # rule outputs from ordered replay, with their explicit GT source.
             result["pose"]["events"]=result["events"]
         if not r.get("image",True):
-            result.update({"image_bytes":0})
+            result.update({"image_bytes":0,"performance":{"stages_ms":stages,
+                "worker_total_ms":(time.perf_counter()-started)*1000,"frame_cache_hit":frame_hit,
+                "temporal_cache_hit":temporal_hit,"cache_bytes":self.cache_bytes(),
+                "scope":"worker computation; excludes JSON serialization, IPC and rendering"}})
             return result,None
         result["view"]="rgb"
+        stage=time.perf_counter()
+        segmentation_hit=False
         if requested_view=="segmentation":
             model=r.get("segmentation_model","annotation")
-            if model=="annotation":
+            if model in self.mask_cache:
+                mask,stored=self.mask_cache[model]
+                self.mask_cache.move_to_end(model)
+                information={**stored,"original_processing_ms":stored.get("processing_ms"),"processing_ms":0.}
+                segmentation_hit=True
+            elif model=="annotation":
                 mask,information=self.source.semantic_mask(i)
             elif model in {"pphumanseg","deeplabv3_mobilenet"}:
                 try:
@@ -172,12 +230,19 @@ class Engine:
             else:
                 raise ValueError("Unknown segmentation model")
             if mask is not None:
+                if not segmentation_hit:
+                    self.mask_cache[model]=(mask,dict(information))
+                    while len(self.mask_cache)>2: self.mask_cache.popitem(last=False)
                 image,information=colorize(image,mask,information)
                 result["view"]="segmentation"
             else:
                 information["available"]=False
+            information["cache_hit"]=segmentation_hit
             result["segmentation"]=information
+        stages["segmentation"]=(time.perf_counter()-stage)*1000
+        stage=time.perf_counter()
         if r.get("overlays",True):
+            if result["view"]=="rgb": image=image.copy()
             for point in points[:400]: cv2.circle(image,tuple(np.asarray(point,dtype=int)),2,(155,225,100),-1)
             for box in boxes:
                 uv,valid=self.source.project_box(box) if hasattr(self.source,"project_box") else project(corners(box),self.source.k)
@@ -186,11 +251,19 @@ class Engine:
                 if valid.all():
                     x,y=np.min(uv,axis=0).astype(int)
                     cv2.putText(image,"GT "+box["class_name"],(max(0,x),max(20,y-8)),cv2.FONT_HERSHEY_SIMPLEX,.5,(225,207,75),1,cv2.LINE_AA)
-        scale=min(1.,960/image.shape[1])
+        scale=min(1.,preview_width/image.shape[1])
         if scale!=1: image=cv2.resize(image,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
+        stages["overlay_resize"]=(time.perf_counter()-stage)*1000
+        stage=time.perf_counter()
         rgba=cv2.cvtColor(image,cv2.COLOR_BGR2RGBA)
+        pixels=rgba.tobytes()
+        stages["rgba_pack"]=(time.perf_counter()-stage)*1000
         result.update({"width":rgba.shape[1],"height":rgba.shape[0],"image_bytes":rgba.nbytes})
-        return result,rgba.tobytes()
+        result["performance"]={"stages_ms":stages,"worker_total_ms":(time.perf_counter()-started)*1000,
+            "frame_cache_hit":frame_hit,"segmentation_cache_hit":segmentation_hit,
+            "temporal_cache_hit":temporal_hit,"cache_bytes":self.cache_bytes(),"preview_width":preview_width,
+            "scope":"worker computation; excludes JSON serialization, IPC and rendering"}
+        return result,pixels
 
 def main():
     engine=Engine(); inp,out=sys.stdin.buffer,sys.stdout.buffer

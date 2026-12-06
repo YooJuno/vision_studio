@@ -2,6 +2,7 @@
 // The worker gate below only makes scheduling deterministic; data processing
 // still runs through the real Engine and its binary IPC protocol.
 #include "backend.hpp"
+#include "dataset_catalog.hpp"
 #include <algorithm>
 #include <chrono>
 #include <csignal>
@@ -53,9 +54,15 @@ struct Workspace {
     std::ofstream wrapper(root/"python"/"studio_worker.py");
     wrapper<<R"PY(import time
 from pathlib import Path
+import cv2
+import numpy as np
 from studio_worker_actual import Engine, main
 
 cache = Path(__file__).resolve().parents[1] / ".cache"
+fixture = cache.parent / "calibration-fixture"
+fixture.mkdir()
+for index in range(2):
+    cv2.imwrite(str(fixture / (str(index) + ".png")), np.full((360, 640, 3), 40 + index * 60, np.uint8))
 original_handle = Engine.handle
 
 def handle_with_gate(self, request):
@@ -94,6 +101,14 @@ void TicketCompletionAndSemanticRecovery(Backend&backend) {
   Require(state->index==3,"Ticket completed with the wrong camera frame");
   Require(state->error.empty(),"Successful preview left an error");
   Require(state->frame.value("view","")=="rgb","RGB preview metadata disagrees");
+  const auto tracking=state->frame.at("tracking");
+  const auto low_bandwidth=backend.Frame(3,true,"rgb","annotation",generation,640);
+  state=Await(backend,[&](const Snapshot&s){return s.frame_ticket>=low_bandwidth;},"bounded preview completion");
+  Require(state->frame.value("width",0)==640&&state->pixels->size()==640*360*4,
+          "Preview width budget was not carried through IPC");
+  Require(state->frame.at("performance").value("frame_cache_hit",false),"Repeated frame was decoded again");
+  Require(state->frame.at("performance").value("rpc_total_ms",-1.)>=0,"IPC timing missing");
+  Require(state->frame.at("tracking")==tracking,"Display option change altered tracking state");
 
   const auto invalid=backend.Frame(-1,true,"rgb","annotation",generation);
   Require(invalid>ticket,"Frame tickets are not increasing");
@@ -127,6 +142,40 @@ void SourceGenerations(Backend&backend) {
   const auto ticket=backend.Frame(1,true,"rgb","annotation",state->source_generation);
   state=Await(backend,[&](const Snapshot&s){return s.frame_ticket>=ticket;},"new-generation preview");
   Require(state->index==1,"Current generation did not advance");
+}
+
+void CalibrationRefresh(Backend&backend,const fs::path&root) {
+  backend.Open((root/"calibration-fixture").string());
+  auto state=Await(backend,[](const Snapshot&s){return !s.busy&&s.pixels&&s.source.value("count",0)==2;},"calibration fixture open");
+  const auto ticket=backend.Frame(1,false,"rgb","annotation",state->source_generation,320);
+  state=Await(backend,[&](const Snapshot&s){return s.frame_ticket>=ticket;},"calibration fixture preview");
+  const auto prior_revision=state->image_revision;
+  const auto path=root/"new-calibration.json";
+  {std::ofstream file(path);file<<R"({"width":640,"height":360,"K":[[420,0,320],[0,420,180],[0,0,1]]})";}
+  backend.Calibration(path.string());
+  state=Await(backend,[&](const Snapshot&s){return !s.busy&&s.image_revision>prior_revision;},"calibration image refresh");
+  Require(state->error.empty(),"Calibration refresh failed: "+state->error);
+  Require(state->index==1&&state->frame.value("width",0)==320,"Calibration changed selected index/preview size");
+  Require(!state->frame.value("overlays",true),"Calibration refresh changed overlay option");
+  Require(state->frame.at("camera_calibration").at("K").at(0).at(0)==420,"Old frame calibration survived refresh");
+  Require(!state->frame.at("performance").value("frame_cache_hit",true),"Old decoded frame survived calibration change");
+}
+
+void DatasetReadiness(const fs::path&root) {
+  const auto folder=root/"sample";fs::create_directory(folder);
+  Json entry={{"sample_path","sample"},{"sampler","test"}};
+  Require(!studio::LocalSampleReady(root,entry),"Partial download directory was marked available");
+  auto manifest=[&](const Json&value){std::ofstream file(folder/"SOURCE.json");file<<value;};
+  manifest({{"complete",false},{"files",Json::array({{{"path","image.png"}}})}});
+  Require(!studio::LocalSampleReady(root,entry),"Incomplete manifest was marked available");
+  manifest({{"complete",true},{"files",Json::array({{{"path","image.png"}}})}});
+  Require(!studio::LocalSampleReady(root,entry),"Missing sample files were marked available");
+  {std::ofstream file(folder/"image.png");file<<"generated test fixture";}
+  Require(studio::LocalSampleReady(root,entry),"Complete downloaded sample was hidden");
+  manifest({{"files",Json::array({{{"path","sample/image.png"}}})}});entry.erase("sampler");
+  Require(studio::LocalSampleReady(root,entry),"Legacy complete sample was hidden");
+  manifest({{"complete",true},{"files",Json::array({{{"path","../image.png"}}})}});
+  Require(!studio::LocalSampleReady(root,entry),"Escaping sample manifest was accepted");
 }
 
 void OrderedRunAndUnsampledEvents(Backend&backend) {
@@ -197,10 +246,12 @@ int main() {
     Require(initial->index==0&&initial->pixels->size()==960*540*4,"Initial camera payload is incomplete");
     Require(initial->frame.at("boxes").size()==3,"Initial known geometry is missing");
     TicketCompletionAndSemanticRecovery(backend);
+    CalibrationRefresh(backend,workspace.root);
     SourceGenerations(backend);
     OrderedRunAndUnsampledEvents(backend);
     CancelBeforeFirstFrame(backend,workspace.root);
     ImportedUnitsAndKind(backend,workspace.root);
+    DatasetReadiness(workspace.root);
     std::cout<<"Native backend integration passed (IPC, tickets, generations, recovery, VO, cancellation, units).\n";
     return 0;
   } catch(const std::exception&error) {

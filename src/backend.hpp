@@ -66,6 +66,7 @@ class Backend {
                   {root_/"python"/"studio_worker.py"},root_/".cache"/"worker.log");
   }
   Reply Exchange(const Json&request) {
+    const auto started=std::chrono::steady_clock::now();
     const auto wire=request.dump();if(wire.size()>1024*1024)throw std::runtime_error("Request too large");
 #ifndef _WIN32
     process_.SetDeadline(std::chrono::seconds(request.value("op","")=="install_segmentation"?180:45));
@@ -83,6 +84,8 @@ class Backend {
       if(w<=0||h<=0||std::size_t(w)*h*4!=bytes)throw std::runtime_error("Worker image dimensions disagree");
       auto pixels=std::make_shared<std::vector<std::uint8_t>>(bytes);process_.Read(pixels->data(),bytes);reply.pixels=pixels;
     }
+    if(reply.meta.contains("performance"))reply.meta["performance"]["rpc_total_ms"]=
+      std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
     return reply;
   }
   Reply Rpc(const Json&request) {
@@ -159,17 +162,29 @@ public:
         s.status="Ready";++s.image_revision;++s.scene_revision;});
     });
   }
-  std::uint64_t Frame(int index,bool overlays,const std::string&view,const std::string&model,std::uint64_t generation) {
+  std::uint64_t Frame(int index,bool overlays,const std::string&view,const std::string&model,std::uint64_t generation,int preview_width=960) {
     if(generation!=generation_)return 0;
     const auto ticket=++ticket_;
     Enqueue([=]{if(generation!=generation_)return;
       Display(Rpc({{"op","frame"},{"index",index},{"overlays",overlays},
-                   {"view",view},{"segmentation_model",model}}),ticket);},true);
+                   {"view",view},{"segmentation_model",model},{"preview_width",preview_width}}),ticket);},true);
     return ticket;
   }
   void Calibration(const std::string&path) {
-    Enqueue([=]{auto r=Rpc({{"op","calibration"},{"path",path}});
-      Publish([&](Snapshot&s){s.source=r.meta.at("source");s.error.clear();s.status="Calibration loaded";});});
+    Enqueue([=]{
+      auto previous=Get();
+      Publish([&](Snapshot&s){s.busy=true;s.operation="calibration";s.error.clear();s.status="Loading camera calibration...";});
+      auto r=Rpc({{"op","calibration"},{"path",path}});
+      Publish([&](Snapshot&s){s.source=r.meta.at("source");s.frame=Json::object();s.pixels.reset();
+        s.status="Refreshing calibrated camera image...";++s.scene_revision;});
+      const auto&frame=previous->frame;
+      auto refreshed=Rpc({{"op","frame"},{"index",previous->index},
+        {"overlays",frame.value("overlays",true)},{"view",frame.value("view","rgb")},
+        {"segmentation_model",frame.value("segmentation_model","annotation")},
+        {"preview_width",frame.value("performance",Json::object()).value("preview_width",960)}});
+      Display(refreshed);
+      Publish([&](Snapshot&s){s.busy=false;s.operation.clear();s.error.clear();s.status="Calibration loaded / image refreshed";});
+    });
   }
   void InstallSegmentation(const std::string&model) {
     Enqueue([=]{
@@ -178,13 +193,15 @@ public:
       Publish([&](Snapshot&s){s.busy=false;s.operation.clear();s.status=model+" weights installed";});
     });
   }
-  void Run(const std::string&algorithm,int limit,const std::string&view,const std::string&model,bool overlays=true) {
+  void Run(const std::string&algorithm,int limit,const std::string&view,const std::string&model,bool overlays=true,int preview_width=960) {
     const auto generation=Get()->source_generation;if(generation!=generation_)return;
     cancel_=false;
     Enqueue([=]{
       if(generation!=generation_)return;
       auto source=Get()->source;const int count=std::min(limit,source.value("count",0));
-      if(!source.value("vo_supported",true))throw std::runtime_error("Independent labeled images are not an odometry sequence");
+      if(!source.value("vo_supported",true))throw std::runtime_error(source.value("vo_unavailable_reason",
+        source.value("independent_images",false)?"Independent labeled images are not an odometry sequence":
+        "VO requires a supported, calibrated pinhole camera; inspect calibration metadata"));
       if(count<2)throw std::runtime_error("At least two frames are required");
       Rpc({{"op","vo_start"},{"algorithm",algorithm}});
       auto runs=std::make_shared<std::vector<RunView>>(*Get()->runs);
@@ -195,7 +212,7 @@ public:
       for(int i=0;i<count&&!cancel_;++i) {
         const bool image=(i%4==0||i+1==count);
         auto r=Rpc({{"op","vo_step"},{"index",i},{"overlays",overlays},{"image",image},
-                    {"view",view},{"segmentation_model",model}});
+                    {"view",view},{"segmentation_model",model},{"preview_width",preview_width}});
         const auto&p=r.meta.at("pose");positions.push_back(Position(p.at("position")));
         milliseconds+=p.value("processing_ms",0.);
         const auto status=p.value("status","");

@@ -158,12 +158,37 @@ PALETTE=np.array([[38,42,51],[83,149,82],[210,158,65],[167,90,181],
                   [160,128,96],[128,96,160],[176,144,128]],np.uint8)
 
 
+# OpenCV's byte lookup avoids an image-sized int64 index allocation. Preserve
+# the existing modulo palette, including ID 255, exactly.
+PALETTE_LUT=PALETTE[np.arange(256)%len(PALETTE)].reshape(256,1,3)
+
+
 def colorize(image,mask,info):
-    colors=PALETTE[mask.astype(np.int64)%len(PALETTE)]
+    custom={}
+    for entry in info.get("classes",[]):
+        if "color_rgb" not in entry:
+            continue
+        rgb=np.asarray(entry["color_rgb"])
+        if rgb.shape!=(3,) or not np.issubdtype(rgb.dtype,np.number) or not np.isfinite(rgb).all() or np.any(rgb<0) or np.any(rgb>255) or np.any(rgb!=rgb.astype(np.uint8)):
+            raise ValueError("Semantic class color_rgb must contain three bytes")
+        custom[int(entry["id"])]=rgb.astype(np.uint8)[::-1]
+    if mask.dtype==np.uint8:
+        lookup=PALETTE_LUT
+        if custom:
+            lookup=PALETTE_LUT.copy()
+            for ident,bgr in custom.items():
+                if not 0<=ident<256:
+                    raise ValueError("Byte semantic masks need byte class IDs")
+                lookup[ident,0]=bgr
+        colors=cv2.applyColorMap(mask,lookup)
+    else:
+        colors=PALETTE[mask.astype(np.int64)%len(PALETTE)]
+        for ident,bgr in custom.items():
+            colors[mask==ident]=bgr
     result=cv2.addWeighted(image,.25,colors,.75,0)
     classes=[]
     for entry in info.get("classes",[]):
         item=dict(entry)
-        item["color_rgb"]=PALETTE[int(item["id"])%len(PALETTE)][::-1].tolist()
+        item["color_rgb"]=custom.get(int(item["id"]),PALETTE[int(item["id"])%len(PALETTE)])[::-1].tolist()
         classes.append(item)
     return result,{**info,"classes":classes,"available":True}
