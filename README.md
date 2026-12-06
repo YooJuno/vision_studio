@@ -8,6 +8,24 @@
 
 위 화면은 macOS에서 실행한 개발 빌드다. 영상·박스는 생성한 합성 정답이며, 학습 기반 3D 검출이나 SLAM 지도 복원 결과가 아니다.
 
+## 실행 화면과 설명
+
+[화면별 설명과 재현 방법](docs/screenshots.md)에 최근 확인한 일곱 화면을 모았다. 각 화면의 입력 데이터, 모델·알고리즘, 색과 박스의 의미, 실행 명령, 실제 예측·정답·합성 결과의 구분을 확인할 수 있다.
+
+| 화면 | 확인할 내용 |
+| --- | --- |
+| [YOLOX 차량·보행자·신호등](docs/screenshots.md#yolox) | CamVid 실제 영상의 2D 모델 예측과 confidence |
+| [TwinLiteNet 도로·차선](docs/screenshots.md#twinlitenet) | KITTI frame 64의 주행 가능 영역, 두 binary head의 의미 |
+| [KITTI 3D 차량 박스](docs/screenshots.md#kitti-3d) | 제공된 정답 박스의 영상 투영과 카메라 좌표계 3D 표시 |
+| [세 모델 비교](docs/screenshots.md#comparison) | 같은 CamVid 이미지의 SegFormer·YOLOX·NanoDet 결과 |
+| [120프레임 이동 궤적](docs/screenshots.md#odometry) | ORB 단안 VO의 실제 출력과 arbitrary scale |
+| [앞차 출발 ADAS 실험](docs/screenshots.md#adas) | 합성 정답 박스·자차 상태로 실행한 이벤트 규칙 |
+| [모델 관리](docs/screenshots.md#models) | 여섯 모델의 설치·검증·클래스·CPU 런타임 |
+
+![합성 정답 박스로 앞차 출발 규칙을 확인하는 실제 앱 화면](docs/images/adas-synthetic.png)
+
+이 ADAS 화면은 생성한 장면·정답 객체 상태를 사용하는 규칙 실험이다. 실제 주행 영상에서 학습 모델이 앞차 출발을 인식한 결과와 구분한다. GitHub에는 합성 화면과 앱 UI 이미지를 포함한다. KITTI·CamVid 원본이 보이는 캡처는 로컬 `.cache`에 두며, 위 가이드에 파일 위치와 재현 방법을 기록했다.
+
 ## 첫 버전의 범위
 
 | 작업 | 제공 범위 |
@@ -138,10 +156,11 @@ ctest --test-dir build --output-on-failure
 - [데이터·좌표계·궤적 계약](docs/data-contract.md)
 - [공식 데이터셋과 작은 샘플](docs/datasets.md)
 - [실행 가능한 모델과 설치](docs/models.md)
+- [화면별 설명과 재현 방법](docs/screenshots.md)
 - [실시간 3D 장면 복원 연구 경로](docs/scene-reconstruction.md)
 - [빌드와 실행](docs/building.md)
 - [성능 측정](docs/performance.md)
 
-서라운드 뷰 보정·합성, 학습 기반 3D 검출·차선·주행 가능 영역, 외부 SLAM 엔진별 실행 검증, ADAS 시나리오 평가를 단계적으로 연결한다. 차량 제어와 완성된 자율주행 시스템은 이 첫 버전의 제공 범위에 포함하지 않는다.
+서라운드 뷰 보정·합성, 학습 기반 3D 검출과 차선·주행 가능 영역의 3D 표현, 외부 SLAM 엔진별 실행 검증, ADAS 시나리오 평가를 단계적으로 연결한다. 차량 제어와 완성된 자율주행 시스템은 이 첫 버전의 제공 범위에 포함하지 않는다.
 
 원본 Studio 코드는 [MIT](LICENSE)다. 외부 구성 요소와 엔진·데이터·가중치의 이용 조건은 [third-party notices](THIRD_PARTY_NOTICES.md)에 구분해 기록한다.

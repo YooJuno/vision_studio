@@ -4,6 +4,8 @@
 
 ![네이티브 앱의 모델 설치·선택 화면](images/model-library.png)
 
+[화면 가이드](screenshots.md)에서 YOLOX 객체 인식, TwinLiteNet 도로·차선, SegFormer·YOLOX·NanoDet 비교 사진의 입력·출력 의미와 재현 명령을 확인할 수 있다. 실제 데이터가 보이는 캡처는 로컬 `.cache`에 보관한다.
+
 | 모델 ID | 출력 | 가중치·부속 파일 | 실행 환경 |
 |---|---|---:|---|
 | `pphumanseg` | 사람/배경 2클래스 마스크 | 약 6.16MB | OpenCV DNN CPU |
