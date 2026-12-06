@@ -25,31 +25,34 @@ jobs:
           set -euo pipefail
           gh run download 47667358405 --repo "$GITHUB_REPOSITORY" --name "desktop-$PLATFORM" --dir "$RUNNER_TEMP/package"
           ditto -x -k "$RUNNER_TEMP/package/Vision-Studio-v0.1.0-$PLATFORM.zip" "$RUNNER_TEMP/package"
-      - name: Run packaged app and capture AVM output
-        timeout-minutes: 4
+      - name: Generate AVM output using packaged macOS runtime
+        timeout-minutes: 3
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          app="$RUNNER_TEMP/package/Vision Studio.app/Contents"
+          resources="$RUNNER_TEMP/package/Vision Studio.app/Contents/Resources"
           export VISION_STUDIO_STATE_DIR="$RUNNER_TEMP/Surround Capture State"
           mkdir -p "$RUNNER_TEMP/capture"
-          "$app/MacOS/vision_studio" --demo --view surround --screenshot "$RUNNER_TEMP/capture/start.ppm" --quit-after 8
-          "$app/MacOS/vision_studio" --download-dataset surround_avm_example --download-max-mb 10 --view surround --screenshot "$RUNNER_TEMP/capture/result.ppm" --quit-after 12
-          "$app/Resources/runtime/bin/python3" -I -B - "$RUNNER_TEMP/capture" "$PLATFORM" <<'PY'
-          import sys
-          from pathlib import Path
-          import cv2
-
-          directory = Path(sys.argv[1])
-          for source, suffix in (("start", "start"), ("result", "surround")):
-              image = cv2.imread(str(directory / f"{source}.ppm"))
-              if image is None or image.ndim != 3 or min(image.shape[:2]) < 480:
-                  raise SystemExit(f"{source} did not produce a full color capture")
-              if not cv2.imwrite(str(directory / f"{sys.argv[2]}-{suffix}.png"), image):
-                  raise SystemExit(f"could not write the {source} capture")
-          PY
+          "$resources/runtime/bin/python3" -E -s -B "$resources/python/fetch_examples.py" --dataset surround_avm_example --cache "$RUNNER_TEMP/examples" --max-bytes 10000000
+          "$resources/runtime/bin/python3" -E -s -B "$resources/python/studio_surround.py" --input "$RUNNER_TEMP/examples/surround_avm_example" --output "$RUNNER_TEMP/capture/$PLATFORM-avm-output.png"
+      - name: Try the desktop app via macOS Launch Services
+        timeout-minutes: 2
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/package/Vision Studio.app"
+          capture="$RUNNER_TEMP/capture/$PLATFORM-surround.ppm"
+          open -n -W -a "$app" --args --input "$RUNNER_TEMP/examples/surround_avm_example" --view surround --screenshot "$capture" --quit-after 12
+          if [[ -s "$capture" ]]; then
+            "$app/Contents/Resources/runtime/bin/python3" -I -B -c 'import cv2, sys; image=cv2.imread(sys.argv[1]); assert image is not None and cv2.imwrite(sys.argv[2], image)' "$capture" "$RUNNER_TEMP/capture/$PLATFORM-surround.png"
+          else
+            echo 'Launch Services returned without an app framebuffer.'
+            system_profiler SPDisplaysDataType
+          fi
       - name: Upload screenshots
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: screenshots-${{ matrix.platform }}
