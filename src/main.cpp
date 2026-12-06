@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <utility>
 
 namespace {
 using namespace studio;
@@ -496,15 +497,73 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
     if(ImGui::Button("Import TUM")&&u.trajectory[0])backend.ImportTum(u.trajectory,u.import_units?"meters":"arbitrary");
   }
 }
+void ImageToolResult(const Snapshot& s, int view) {
+  const char* keys[] = {"motion", "quality", "stereo"};
+  const auto tool = s.frame.find(keys[view - 4]);
+  if (tool == s.frame.end()) {
+    if (s.error.empty()) Muted("Waiting for the selected image analysis...");
+    return;
+  }
+  if (!tool->value("available", false)) {
+    Muted(Field(*tool, "error", "No result for this frame."));
+  } else if (view == 4) {
+    ImGui::Text("Frames %04d to %04d", tool->value("reference_index", s.index - 1), s.index);
+    ImGui::Text("Median motion: %.1f px/frame    95th percentile: %.1f px/frame",
+                tool->value("median_magnitude_px", 0.), tool->value("p95_magnitude_px", 0.));
+    Muted("Color shows direction. Brightness shows relative motion magnitude.");
+  } else if (view == 5) {
+    ImGui::Text("Mean brightness: %.1f / 255    Dark: %.1f%%    Bright: %.1f%%",
+                tool->value("mean_luma", 0.), 100 * tool->value("dark_fraction", 0.),
+                100 * tool->value("bright_fraction", 0.));
+    ImGui::Text("Sharpness (Laplacian variance): %.1f", tool->value("laplacian_variance", 0.));
+    const auto& candidates = tool->at("candidates");
+    if (candidates.empty()) Muted("No quality warnings for this frame.");
+    else {
+      const std::pair<const char*, const char*> labels[] = {
+        {"low_texture_or_blur_candidate", "Low texture or possible blur"},
+        {"underexposure_candidate", "Possible underexposure"},
+        {"overexposure_candidate", "Possible overexposure"},
+        {"unchanged_image_candidate", "Little change from the previous frame"},
+      };
+      for (const auto& [key, label] : labels) {
+        if (std::find(candidates.begin(), candidates.end(), key) != candidates.end())
+          ImGui::BulletText("%s", label);
+      }
+    }
+  } else {
+    const bool metric = tool->value("metric_depth", false);
+    ImGui::Text("Valid pixels: %.1f%%    Median %s: %.1f %s",
+                100 * tool->value("valid_fraction", 0.), metric ? "depth" : "disparity",
+                tool->value("median", 0.), metric ? "m" : "px");
+    const auto& range = tool->at("visualization_range");
+    ImGui::Text("Color range: %.0f to %.0f %s", range.at(0).get<double>(), range.at(1).get<double>(),
+                metric ? "m" : "px");
+    Muted(metric ? "Depth along the left camera's optical axis. Black pixels have no estimate."
+                 : "Color shows horizontal disparity. Black pixels have no estimate.");
+  }
+  if (ImGui::CollapsingHeader("Image analysis details"))
+    ImGui::TextWrapped("%s", tool->dump(2).c_str());
+}
+
 void CameraPanel(Ui&u,const Snapshot&s) {
+  const bool image_tool = u.page == 0 && u.view >= 4;
   ImGui::Text("CAMERA  /  %s",Field(s.frame,"camera_view","front").c_str());
-  ImGui::SameLine();Muted(Field(s.frame,"view","rgb")=="segmentation"?"segmentation":
-    Field(s.frame,"view","rgb")=="detection"?"2D model predictions":Field(s.frame,"view","rgb"));
-  const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
+  const auto shown_view = Field(s.frame, "view", "rgb");
+  ImGui::SameLine();
+  const char* tool_names[] = {"Dense optical flow", "Image quality", "Stereo depth"};
+  Muted(image_tool ? tool_names[u.view - 4] :
+        shown_view == "detection" ? "2D model predictions" : shown_view);
+  const auto area = ImGui::GetContentRegionAvail();
+  float width = std::max(1.f, area.x);
+  if (image_tool && u.image.handle) {
+    const float max_height = std::max(area.y - 190.f, 80.f);
+    width = std::min(width, max_height * u.image.width / u.image.height);
+  }
   if(u.image.handle)ImGui::Image(ImTextureID(u.image.handle),{width,width*float(u.image.height)/u.image.width});
   else {ImGui::Dummy({width,width*.5625f});Muted("Waiting for the camera worker...");}
   if(s.source.value("independent_images",false))ImGui::Text("Sample %04d  |  independent still image",s.index);
   else ImGui::Text("Frame %04d   |   %.3f s",s.index,s.frame.value("relative_time_s",s.frame.value("timestamp_ns",std::int64_t(0))/1e9));
+  if (image_tool) ImageToolResult(s, u.view);
   if(s.source.contains("streams")&&ImGui::CollapsingHeader("Dataset streams / calibration")) {
     const auto&streams=s.source.at("streams");
     for(auto it=streams.begin();it!=streams.end();++it)if(it.value().is_object()) {
@@ -530,7 +589,8 @@ void CameraPanel(Ui&u,const Snapshot&s) {
     Muted("RPC includes worker + IPC. These times exclude GPU completion and display latency.");
     ImGui::Text("Source timestamp: %lld ns",static_cast<long long>(s.frame.value("timestamp_ns",std::int64_t(0))));
   }
-  if(s.frame.contains("segmentation")&&Field(s.frame,"view","rgb")=="segmentation") {
+  if (image_tool) return;
+  if(s.frame.contains("segmentation")&&shown_view=="segmentation") {
     const auto&seg=s.frame.at("segmentation");
     ImGui::TextWrapped("%s",("Semantic "+Field(seg,"kind")+": "+Field(seg,"source")).c_str());
     if(seg.contains("class_scope"))Muted(Field(seg,"class_scope"));
@@ -558,8 +618,27 @@ void CameraPanel(Ui&u,const Snapshot&s) {
     }
   }
   if(s.frame.contains("ego_speed_mps")&&s.frame.at("ego_speed_mps").is_number())ImGui::Text("Known ego speed: %.2f m/s",s.frame.at("ego_speed_mps").get<double>());
-  for(const auto*key:{"motion","quality","stereo","tracking_2d"})if(s.frame.contains(key)) {
-    if(ImGui::CollapsingHeader(key,ImGuiTreeNodeFlags_DefaultOpen))ImGui::TextWrapped("%s",s.frame.at(key).dump(2).c_str());
+  if (s.frame.contains("tracking_2d")) {
+    const auto& tracking = s.frame.at("tracking_2d");
+    if (tracking.value("available", false)) {
+      ImGui::Text("2D tracks: %d active", tracking.value("active_tracks", 0));
+      if (ImGui::CollapsingHeader("Track IDs and states") &&
+          ImGui::BeginTable("TrackStates", 3, ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("Track ID");
+        ImGui::TableSetupColumn("Class");
+        ImGui::TableSetupColumn("State");
+        ImGui::TableHeadersRow();
+        for (const auto& item : s.frame.at("tracks_2d")) {
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn(); Text(Field(item, "track_id"));
+          ImGui::TableNextColumn(); Text(Field(item, "class_name"));
+          ImGui::TableNextColumn(); Text(Field(item, "status"));
+        }
+        ImGui::EndTable();
+      }
+    } else Muted("2D tracking unavailable: " + Field(tracking, "reset_reason", "no ordered input"));
+    if (ImGui::CollapsingHeader("Tracking details"))
+      ImGui::TextWrapped("%s", tracking.dump(2).c_str());
   }
   if(s.source.value("synthetic",false))Muted("Test geometry and GT labels; not AI detection.");
   if(s.frame.contains("tracking")) {
@@ -759,7 +838,7 @@ void SurroundPanel(Ui& u, Backend& backend, const Snapshot& s, const StudioSetti
 void WorkbenchPanel(Ui&u,Backend&backend,const Snapshot&s,Renderer&renderer) {
   const auto&workspace=*s.workspace;
   const std::string kind=Field(workspace,"kind","empty");
-  Text("SCENE & NAVIGATION WORKBENCH  /  "+kind);
+  Text(kind == "rgbd_mapping" ? "SCENE / MAPS  /  RGB-D mapping" : "SCENE / MAPS");
   if(!ImGui::BeginTable("WorkbenchColumns",3,ImGuiTableFlags_Resizable))return;
   ImGui::TableSetupColumn("Tools",ImGuiTableColumnFlags_WidthFixed,300);
   ImGui::TableSetupColumn("Metric scene",ImGuiTableColumnFlags_WidthStretch,1.2f);
@@ -833,10 +912,29 @@ void WorkbenchPanel(Ui&u,Backend&backend,const Snapshot&s,Renderer&renderer) {
   }
   Muted("Metric geometry / occupancy shown as voxel centers.");ImGui::EndChild();
   ImGui::TableNextColumn();ImGui::BeginChild("WorkbenchReport",{0,0},true);
-  Text("IMAGE / GRID / RESULT");
+  const auto report = workspace.find("report");
+  if (kind == "rgbd_mapping" && report != workspace.end()) {
+    ImGui::SeparatorText("RGB-D map");
+    ImGui::Text("Poses: %d / %d    Map points: %d", report->value("accepted_poses", 0),
+                report->value("processed_frames", 0), report->value("cloud_points", 0));
+    const auto localization = report->find("localization");
+    if (localization != report->end()) {
+      const int frame = localization->value("query_frame", 0);
+      if (localization->value("pose_valid", false)) {
+        ImGui::Text("Frame %d localized    %d inlier matches", frame, localization->value("inliers", 0));
+        ImGui::Text("Reprojection error: %.2f px", localization->value("reprojection_rmse_px", 0.));
+      } else {
+        ImGui::TextWrapped("Frame %d could not be localized (%s).", frame,
+                           Field(*localization, "status", "no estimate").c_str());
+      }
+    }
+  } else Text("IMAGE / GRID / RESULT");
   if(u.work_image.handle){const float width=ImGui::GetContentRegionAvail().x;
     ImGui::Image(ImTextureID(u.work_image.handle),{width,width*u.work_image.height/u.work_image.width});}
-  if(workspace.contains("report"))ImGui::TextWrapped("%s",workspace.at("report").dump(2).c_str());
+  if (report != workspace.end()) {
+    if (kind != "rgbd_mapping" || ImGui::CollapsingHeader("Mapping details"))
+      ImGui::TextWrapped("%s", report->dump(2).c_str());
+  }
   else Muted("Choose a scene, RGB-D dataset or generated grid example.");
   ImGui::EndChild();ImGui::EndTable();
 }
@@ -1436,13 +1534,23 @@ int main(int argc, char** argv) {
       ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
       ImGui::Begin("Vision Studio shell",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
       const auto input_path = Field(s.source, "input_path");
-      const auto input_name = input_path.empty() ? Field(s.source, "name")
+      auto input_name = input_path.empty() ? Field(s.source, "name")
         : std::filesystem::u8path(input_path).filename().u8string();
-      const auto subtitle = input_name.empty() ? std::string("Choose a dataset to get started") : "Input: " + input_name;
+      if (u.page == 7) {
+        input_name.clear();
+        if (Field(*s.workspace, "kind") == "rgbd_mapping") {
+          const auto& source = s.workspace->at("report").at("source");
+          input_name = std::filesystem::u8path(Field(source, "manifest")).parent_path().filename().u8string();
+        }
+      }
+      const auto subtitle = input_name.empty()
+        ? std::string(u.page == 7 ? "" : "Choose a dataset to get started") : "Input: " + input_name;
       const float header_width = ImGui::GetContentRegionAvail().x;
       Text("VISION STUDIO");
-      if (header_width >= 180.f + ImGui::CalcTextSize(subtitle.c_str()).x) ImGui::SameLine(180);
-      Muted(subtitle);
+      if (!subtitle.empty()) {
+        if (header_width >= 180.f + ImGui::CalcTextSize(subtitle.c_str()).x) ImGui::SameLine(180);
+        Muted(subtitle);
+      }
       const struct { const char* label; int page; } pages[] = {
         {"Perception", 0}, {"Odometry / SLAM", 1}, {"Surround view", 6}, {"Scene / maps", 7},
         {"Datasets", 4}, {"Models", 5}, {"Algorithm library", 2}, {"Experiments", 3},
@@ -1476,23 +1584,35 @@ int main(int argc, char** argv) {
       else if(u.page==5)Models(u,backend,s);
       else if(u.page==6)SurroundPanel(u,backend,s,settings,downloader,download,datasets);
       else if(u.page==7)WorkbenchPanel(u,backend,s,*renderer);
-      else if(ImGui::BeginTable("Workspace",3,ImGuiTableFlags_Resizable)) {
-        ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthFixed,
-                                std::clamp(header_width * .24f, 180.f, 280.f));
-        ImGui::TableSetupColumn("Camera",ImGuiTableColumnFlags_WidthStretch,1);
-        ImGui::TableSetupColumn("Scene",ImGuiTableColumnFlags_WidthStretch,1.15f);
-        ImGui::TableNextColumn();ImGui::BeginChild("Controls",{0,body-4},true);Sidebar(u,backend,s);ImGui::EndChild();
-        ImGui::TableNextColumn();
-        // Reserve the gutter so fitting the preview to its width can't toggle vertical overflow.
-        ImGui::BeginChild("Camera", {0, body - 4}, ImGuiChildFlags_Borders,
-                          ImGuiWindowFlags_AlwaysVerticalScrollbar);
-        CameraPanel(u,s);
-        ImGui::EndChild();
-        ImGui::TableNextColumn();ImGui::BeginChild("Scene",{0,body-4},true);ScenePanel(u,s,*renderer);
-        if(u.page==1&&!s.busy&&s.source.value("synthetic",false)&&!s.runs->empty()) {
-          if(ImGui::Button("Run explicit Sim3 comparison")){backend.AlignDemo();u.metric=true;}
+      else {
+        const bool show_scene = u.page == 1 || u.view < 4;
+        if (ImGui::BeginTable(show_scene ? "Workspace" : "ImageAnalysisWorkspace",
+                              show_scene ? 3 : 2, ImGuiTableFlags_Resizable)) {
+          ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthFixed,
+                                  std::clamp(header_width * .24f, 180.f, 280.f));
+          ImGui::TableSetupColumn("Camera", ImGuiTableColumnFlags_WidthStretch, 1);
+          if (show_scene) ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch, 1.15f);
+          ImGui::TableNextColumn();
+          ImGui::BeginChild("Controls", {0, body - 4}, true);
+          Sidebar(u, backend, s);
+          ImGui::EndChild();
+          ImGui::TableNextColumn();
+          // Reserve the gutter so fitting the preview to its width can't toggle vertical overflow.
+          ImGui::BeginChild("Camera", {0, body - 4}, ImGuiChildFlags_Borders,
+                            ImGuiWindowFlags_AlwaysVerticalScrollbar);
+          CameraPanel(u, s);
+          ImGui::EndChild();
+          if (show_scene) {
+            ImGui::TableNextColumn();
+            ImGui::BeginChild("Scene", {0, body - 4}, true);
+            ScenePanel(u, s, *renderer);
+            if (u.page == 1 && !s.busy && s.source.value("synthetic", false) && !s.runs->empty()) {
+              if (ImGui::Button("Run explicit Sim3 comparison")) { backend.AlignDemo(); u.metric = true; }
+            }
+            ImGui::EndChild();
+          }
+          ImGui::EndTable();
         }
-        ImGui::EndChild();ImGui::EndTable();
       }
       ImGui::EndChild();
       if (!timeline) u.playing = false;
