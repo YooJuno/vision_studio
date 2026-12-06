@@ -6,6 +6,7 @@
 
 | 계층 | 현재 상태 | 결과의 의미 |
 |---|---|---|
+| AVM 합성 | 실제 4카메라 예제, 원본 보정·바닥 투영, hard/feather/노출 gain 합성, 전용 탭 | 픽셀 canvas의 바닥 영상. 시각 없는 예제 한 묶음이며 metric 3D·실시간 캡처 검증은 아님. [실행·입력 계약](surround-view.md) |
 | 카메라·3D 뷰 | OpenGL 네이티브 뷰, 합성/KITTI GT 3D 박스, 궤적 표시 | 3D 박스의 출처는 제공된 정답 라벨 |
 | 이동 추정 | ORB/KLT 단안 VO와 실제 KITTI 연속 120프레임 실행 | 임의 scale, loop closure 없음. metric ego pose 제공기로 간주하지 않음 |
 | 기존 객체 추적 | 제공된 3D 박스에 대한 CV-greedy 연관 | 입력 GT 박스 기반이며 ego-motion 보정 없이 카메라 상대 속도를 계산 |

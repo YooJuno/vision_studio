@@ -159,10 +159,18 @@ class FileSource:
         from studio_datasets import detect_source,read_source_manifest,file_recorded_clock
         directory=root if root.is_dir() else root.parent
         self.source_manifest,self.manifest_root=read_source_manifest([directory,directory.parent,directory.parent.parent])
+        rig_image=(self.source_manifest.get("dataset_format")=="surround_avm" or
+                   any((folder/"surround.json").is_file() for folder in [directory,directory.parent,directory.parent.parent]))
+        if rig_image and root.is_file() and root.suffix.lower() in {".png",".jpg",".jpeg",".bmp",".tif",".tiff"}:
+            # An explicitly selected rig image is a raw, untimed independent
+            # camera input for 2D perception, not the whole AVM composite.
+            self.source_manifest={"dataset_format":"image_sequence","independent_samples":True,
+                "vo_supported":False,"camera_view":root.stem}
+            self.manifest_root=None
         self._adapter=detect_source(root)
         if self._adapter is not None:
             return
-        if self.source_manifest.get("dataset_format") in {"euroc_mav","tum_rgbd"}:
+        if self.source_manifest.get("dataset_format") in {"euroc_mav","tum_rgbd","surround_avm"}:
             raise ValueError("Dataset format is incomplete: its required camera timestamp index is missing")
         self.name,self.cap,self.paths=str(root),None,[]
         self.independent_images=False

@@ -94,3 +94,9 @@ worker의 `model_catalog`는 실행 어댑터가 있는 모델의 task·class sc
 검출 결과 `detections_2d`는 `bbox_xyxy` 원본 픽셀, `image_size:[width,height]`, class ID·이름, confidence, `source:prediction`을 보존한다. 이 결과는 3D 박스나 metric 거리로 변환하지 않는다. `detection` metadata의 실제 available/cache_hit 상태와 `frame.view`를 함께 확인한다. 설치·실행 실패 때는 RGB fallback으로 표시한다. 새로운 프레임에서만 재추론하고 동일 프레임의 보기 변경은 detector cache를 재사용한다.
 
 Cityscapes trainId, CamVid ID, VOC21, TwinLiteNet의 두 binary head는 서로 다른 label 공간이다. 원본 이름·팔레트·class scope를 보존하며, 비교 평가는 명시적 class mapping을 먼저 요구한다. 모델별 입력과 원본 조건은 [모델 문서](models.md)에 기록한다.
+
+## 서라운드뷰 / AVM 그룹
+
+`surround.json`의 네 카메라·원본 보정·명시적 이미지 묶음은 [AVM 입력 계약](surround-view.md)을 따른다. 시각 있는 그룹은 카메라별 int64 ns와 선언한 공유 시계·최대 skew를 검사한다. 시각 없는 실제 예제는 한 묶음이며 원본 `timestamps_ns`와 `skew_ns`는 null, `synchronization_verified`는 false다. 프레임의 호환용 `timestamp_ns:0`은 이 예제의 촬영 시각을 뜻하지 않는다.
+
+`frame` 요청의 `view:"surround"`와 `model:"avm_feather"` 등은 딥러닝 모델 선택과 분리된 AVM 처리 모드다. 응답의 `surround`에는 알고리즘, 카메라별 원본 시각·skew, gain, coverage 픽셀 수, map/frame/render cache 상태가 있다. source의 `units`는 pixels, `camera_frame`은 avm_canvas, `box_units`와 K는 null이다. 개별 카메라의 K·D·보정 K·homography·ROI는 `camera_calibration.cameras`에 보존한다. 합성 화면의 픽셀을 metric 3D 상태로 전달하지 않는다. AVM에는 현재 VO·2D 인식·3D 객체/ADAS 경로를 적용하지 않는다.

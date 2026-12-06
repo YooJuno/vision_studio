@@ -1,9 +1,10 @@
 # 실제 샘플과 데이터셋 카탈로그
 
-기본 주행 샘플은 **KITTI Raw camera02 연속 120프레임**입니다. 약 12.292초의 실제 도로 영상으로 순서를 보존하는 VO 실험을 실행할 수 있습니다. **CamVid 도로 분할 정답 3쌍**과 **TUM 실내 RGB 12장**도 유지합니다. 원본 이미지·정답·다운로드 조각은 기본 `.cache/examples/` 또는 앱에서 선택한 저장 폴더에 둡니다. 저장소에는 재현 도구와 출처 메타데이터만 포함합니다. 새로 복제한 저장소의 캐시는 비어 있으며 앱에서 다운로드할 수 있습니다.
+기본 주행 샘플은 **KITTI Raw camera02 연속 120프레임**입니다. 약 12.292초의 실제 도로 영상으로 순서를 보존하는 VO 실험을 실행할 수 있습니다. **CamVid 도로 분할 정답 3쌍**과 **TUM 실내 RGB 12장**도 유지합니다. 4카메라 AVM의 실제 어안 예제와 원본 보정값도 추가했습니다. [서라운드뷰 실행·입력 계약](surround-view.md)을 참고합니다. 원본 이미지·정답·다운로드 조각은 기본 `.cache/examples/` 또는 앱에서 선택한 저장 폴더에 둡니다. 저장소에는 재현 도구와 출처 메타데이터만 포함합니다. 새로 복제한 저장소의 캐시는 비어 있으며 앱에서 다운로드할 수 있습니다.
 
 | 데이터 | 로컬 샘플 경로 | 실제 포함 내용 | 사용할 때의 조건 |
 |---|---|---|---|
+| 4카메라 AVM | `.cache/examples/surround_avm_example` | 실제 960×640 어안 이미지 4장, 원본 K·D·투영값, MIT notice | 약 5.46MB. 시각 없는 한 묶음, 바닥 평면 합성·픽셀 단위, metric 3D·실시간 주행 검증 제외 |
 | KITTI Raw 0005 / 연속 120 | `.cache/examples/kitti_raw_0005_120` | 1242×375 원본 camera02 PNG 120장, 원본 전체 시각, 정수 ns sidecar, 일별 보정값 | 약 12.291919872초, 연속 프레임. 단안 VO는 arbitrary scale이며 이 부분집합에 정답 궤적은 없음 |
 | CamVid | `.cache/examples/camvid_samples` | 960×720 도로 이미지 3장, 원본 색상 GT, 32개 클래스 ID 마스크·색상표 | 서로 다른 시퀀스의 독립 스틸. 시간·카메라 보정값 없음, VO 비활성화 |
 | TUM Freiburg1 xyz | `.cache/examples/tum_fr1_xyz` | 640×480 RGB 12장, 원본 시각, 별도 공식 궤적, FR1 RGB K·왜곡계수 | RGB만 확보. 파일 사이 촬영 간격이 크고 일정하지 않으며 연속 프레임 샘플이 아님 |
@@ -18,7 +19,7 @@
 
 ## 앱에서 받기와 재현
 
-Datasets 탭에서 기본 KITTI 연속 주행 샘플 또는 CamVid/TUM을 선택하고 다운로드를 시작합니다. 작업별 최대 전송량을 확인할 수 있고, 진행 중에는 수신량·남은 예산·완료 파일 수를 표시합니다. 취소하면 완료된 원본 파일을 보존하며, 다음 다운로드에서 CRC 또는 고정 SHA256을 확인해 재사용합니다. 완료된 샘플을 열면 카메라·분할·VO 화면에 연결됩니다. 참조 항목에는 실행 가능한 다운로드가 없는 상태를 표시합니다.
+Datasets 탭에서 4카메라 AVM 예제, 기본 KITTI 연속 주행 샘플 또는 CamVid/TUM을 선택하고 다운로드를 시작합니다. 작업별 최대 전송량을 확인할 수 있고, 진행 중에는 수신량·남은 예산·완료 파일 수를 표시합니다. 취소하면 완료된 원본 파일을 보존하며, 다음 다운로드에서 CRC 또는 고정 SHA256을 확인해 재사용합니다. 완료된 샘플을 열면 카메라·분할·VO 화면에 연결됩니다. 참조 항목에는 실행 가능한 다운로드가 없는 상태를 표시합니다.
 
 저장 위치·전송 한도·완료 후 자동 열기와 최근 로컬 데이터셋은 ignored `.cache/settings.json`에 저장합니다. 다운로드는 뷰어와 별도 프로세스에서 실행하므로 영상·3D 화면을 계속 사용할 수 있습니다. 자동 열기는 진행 중인 VO 작업이 끝난 뒤 수행합니다. `Open / register local dataset`이나 영상 드래그 앤 드롭으로 외부 데이터를 가져올 수도 있습니다. 마지막 성공한 실제 입력은 다음 앱 실행에서 복원하며 `--demo`는 명시적으로 합성 장면을 엽니다.
 
@@ -34,14 +35,15 @@ Datasets 탭에서 기본 KITTI 연속 주행 샘플 또는 CamVid/TUM을 선택
 ```sh
 python3 -m pip install -r requirements.txt
 python3 python/fetch_examples.py --list
+python3 python/fetch_examples.py --dataset surround_avm_example --max-bytes 10000000
 python3 python/fetch_examples.py --dataset kitti_raw_0005_120 --max-bytes 160000000
 python3 python/fetch_examples.py --dataset camvid_samples
 python3 python/fetch_examples.py --dataset tum_fr1_xyz
-# 실행 가능한 기본 샘플 세 종류를 한 작업 예산으로 확보
+# 실행 가능한 기본 샘플 네 종류를 한 작업 예산으로 확보
 python3 python/fetch_examples.py --dataset all --max-bytes 160000000
 ```
 
-실행 가능한 다운로더는 KITTI 연속 120프레임, CamVid, TUM입니다. 기존 KITTI Object 1장·Raw 8프레임은 별도 로컬 캐시이며, EuRoC 및 다른 확장 후보는 참조 항목입니다. 공식 공개 HTTPS 주소에서 선택한 파일만 받으며 개인정보나 토큰을 사용하지 않습니다.
+실행 가능한 다운로더는 4카메라 AVM 예제, KITTI 연속 120프레임, CamVid, TUM입니다. 기존 KITTI Object 1장·Raw 8프레임은 별도 로컬 캐시이며, EuRoC 및 다른 확장 후보는 참조 항목입니다. 공식 공개 HTTPS 주소에서 선택한 파일만 받으며 개인정보나 토큰을 사용하지 않습니다.
 
 전송 상한은 **작업당 기본 160,000,000바이트, 최대 250,000,000바이트**입니다. 더 작은 값을 지정할 수 있습니다. `all`은 선택한 샘플들이 한 작업 예산을 공유합니다. 이전 작업의 수신량은 새 작업 예산을 소비하지 않습니다. `.cache/examples/extended-download-ledger.json`은 별도로 전체 수신 이력을 보존합니다. 실제 수신량과 남은 예산은 해당 작업 기준입니다.
 

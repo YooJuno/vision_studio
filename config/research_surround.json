@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-12-06",
+  "algorithms": [
+    {
+      "id": "avm_hard",
+      "name": "Planar AVM / hard seams",
+      "task": "four_camera_surround_stitching",
+      "status": "builtin",
+      "sensors": ["four calibrated cameras", "supplied ground homographies"],
+      "license": "Studio MIT; upstream example retains Zhao Liang MIT notice",
+      "upstream": "https://github.com/neozhaoliang/surround-view-system-introduction",
+      "notes": "Executable in Surround view. Composed inverse homography and camera distortion map; strongest geometric weight selects a camera. Canvas pixels, flat ground only; no metric depth."
+    },
+    {
+      "id": "avm_feather",
+      "name": "Planar AVM / distance feather blend",
+      "task": "four_camera_surround_stitching",
+      "status": "builtin",
+      "sensors": ["four calibrated cameras", "supplied ground homographies"],
+      "license": "Studio MIT; upstream example retains Zhao Liang MIT notice",
+      "upstream": "https://github.com/neozhaoliang/surround-view-system-introduction",
+      "notes": "Executable in Surround view. Geometric masks preserve black observations. Distance weights are normalized and cached before replay. Moving/raised objects can ghost or stretch under the flat-ground assumption."
+    },
+    {
+      "id": "avm_feather_gain",
+      "name": "Planar AVM / feather with exposure gains",
+      "task": "four_camera_surround_stitching",
+      "status": "builtin",
+      "sensors": ["four calibrated cameras", "supplied ground homographies"],
+      "license": "Studio MIT; upstream example retains Zhao Liang MIT notice",
+      "notes": "Executable in Surround view. Robust log-luminance overlap constraints estimate bounded scalar gains relative to front camera. Not full color calibration, learned stitching or temporal exposure smoothing."
+    },
+    {
+      "id": "click_calib",
+      "name": "Click-Calib / surround extrinsic calibration",
+      "task": "surround_camera_extrinsic_calibration",
+      "status": "reference",
+      "installed": false,
+      "paper_url": "https://arxiv.org/abs/2501.01557",
+      "code_url": "https://github.com/LihaoWang1991/click_calib",
+      "license": "Official code Apache-2.0; included WoodScape example data terms remain separate",
+      "notes": "2025 paper and official implementation reference. Uses initialized extrinsics and selected overlap correspondences. Not installed or executed in Studio; not an automatic calibration feature."
+    }
+  ]
+}

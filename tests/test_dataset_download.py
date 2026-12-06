@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -201,6 +202,44 @@ class DatasetDownloadTests(unittest.TestCase):
                     self.fail("Second downloader acquired an occupied cache")
         with cache_lock(self.root):
             self.assertTrue((self.root/"dataset-download.lock").exists())
+
+    def test_surround_sampler_pins_calibration_and_four_images_and_reuses_cache(self):
+        import cv2
+        storage=cv2.FileStorage("",cv2.FILE_STORAGE_WRITE|cv2.FILE_STORAGE_MEMORY|cv2.FILE_STORAGE_FORMAT_YAML)
+        for key,value in {"camera_matrix":[[50.,0,32],[0,50,24],[0,0,1]],
+                          "dist_coeffs":[0.,0,0,0],"resolution":[64,48],
+                          "project_matrix":[[12.,0,100],[0,10,0],[0,0,1]]}.items():
+            storage.write(key,np.asarray(value))
+        calibration=storage.releaseAndGetString().encode()
+        ok,encoded=cv2.imencode('.png',np.full((48,64,3),100,np.uint8));self.assertTrue(ok)
+        payloads={'LICENSE':b'generated test fixture'}
+        for name in ['front','back','left','right']:
+            payloads[f'yaml/{name}.yaml']=calibration
+            payloads[f'images/{name}.png']=encoded.tobytes()
+        base='https://official.example/avm/'
+        item={'id':'surround_test','name':'AVM fixture','format':'surround_avm','sampler':'surround_avm',
+              'homepage':base,'license':'generated test','source':{'revision':'test','base_url':base,
+              'artifacts':[{'path':name,'bytes':len(body),'sha256':hashlib.sha256(body).hexdigest()} for name,body in payloads.items()]}}
+        servers={base+name:RangeServer(body) for name,body in payloads.items()}
+        def opener(request,**kwargs):return servers[request.full_url](request)
+        with patch('fetch_examples.load_catalog',return_value={'datasets':[item]}),patch('urllib.request.urlopen',side_effect=opener):
+            result=fetch_dataset('surround_test',self.root,max_bytes=100000)
+            self.assertEqual(result['cameras'],4)
+            self.assertEqual(result['downloaded_bytes'],sum(map(len,payloads.values()))+len(payloads))
+            source=json.loads((self.root/'surround_test/SOURCE.json').read_text())
+            self.assertTrue(source['complete'])
+            self.assertFalse(source['synchronization_verified'])
+            self.assertEqual(source['canvas_units'],'pixels')
+            self.assertEqual(len(source['files']),10)
+            cached=fetch_dataset('surround_test',self.root,max_bytes=1)
+            self.assertTrue(cached['cached'])
+            self.assertEqual(cached['downloaded_bytes'],0)
+        # A new cache with a mismatched pin must stay incomplete.
+        item['source']['artifacts'][0]['sha256']='0'*64
+        with patch('fetch_examples.load_catalog',return_value={'datasets':[item]}),patch('urllib.request.urlopen',side_effect=opener):
+            with self.assertRaisesRegex(DownloadError,'SHA256'):
+                fetch_dataset('surround_test',self.root/'bad',max_bytes=100000)
+        self.assertFalse(json.loads((self.root/'bad/surround_test/SOURCE.json').read_text())['complete'])
 
     def test_kitti_clock_preserves_nanos_without_timezone_conversion(self):
         self.assertEqual(kitti_timestamp_ns("1970-01-01 00:00:00.000000001"),1)

@@ -543,6 +543,9 @@ def detect_source(path):
     path=Path(path).expanduser().resolve()
     root=path if path.is_dir() else path.parent
     candidates=[root,root.parent,root.parent.parent]
+    if (path.is_dir() or path.name=="surround.json") and (root/"surround.json").is_file():
+        from studio_surround import SurroundSource
+        return SurroundSource(root)
     for candidate in candidates:
         for mav in [candidate/"mav0",candidate]:
             camera=mav/"cam0"

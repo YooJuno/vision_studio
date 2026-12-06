@@ -22,7 +22,7 @@ using namespace studio::render;
 const Color blue{.27f,.75f,.95f,1},green{.38f,.87f,.62f,1},orange{1,.64f,.28f,1};
 std::vector<Json> Catalog(const std::filesystem::path&root) {
   std::vector<Json> catalog;
-  for(const auto&name:{"algorithms.json","research_perception.json","research_slam.json"}) {
+  for(const auto&name:{"algorithms.json","research_perception.json","research_slam.json","research_surround.json"}) {
     std::ifstream file(root/"config"/name);if(!file)continue;
     try{Json data;file>>data;for(auto&entry:data.at("algorithms"))catalog.push_back(entry);}catch(const std::exception&){}
   }
@@ -108,7 +108,7 @@ void Theme() {
   s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};
 }
 struct Ui {
-  int page{},scenario{},method{},limit{100},view{},model{},detector{},model_selection{},catalog_selection{},dataset_selection{},import_units{},preview_width{960};
+  int page{},scenario{},method{},limit{100},view{},model{},detector{},avm_mode{},model_selection{},catalog_selection{},dataset_selection{},import_units{},preview_width{960};
   bool playing{},overlays{true},tracking{true},landmarks{true},metric{};
   bool needs_frame{};
   bool models_requested{};
@@ -128,8 +128,9 @@ struct Ui {
   double last_advance{};
   std::size_t fitted_runs{};
   std::uint64_t pending_ticket{},seen_generation=~std::uint64_t(0);
-  std::string View()const{return view==1?"segmentation":view==2?"detection":"rgb";}
+  std::string View()const{return view==1?"segmentation":view==2?"detection":view==3?"surround":"rgb";}
   std::string Model()const {
+    if(view==3){const char*modes[]={"avm_feather","avm_feather_gain","avm_hard","avm_coverage","avm_undistorted"};return modes[avm_mode];}
     if(view==2)return detector?"yolox_s":"nanodet";
     return model==1?"pphumanseg":model==2?"deeplabv3_mobilenet":model==3?"segformer_b0_cityscapes":model==4?"twinlitenet":"annotation";
   }
@@ -191,6 +192,11 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
     else Muted("Camera input / imported annotations");
     if(s.source.contains("scenario_note"))Muted(Field(s.source,"scenario_note"));
     Muted("No learned 3D detector is connected.");
+  }
+  if(Field(s.source,"dataset_format")=="surround_avm") {
+    Muted("This input contains four calibrated cameras and a ground-plane AVM.");
+    if(ImGui::Button("Open Surround view",{-1,0}))u.page=6;
+    return;
   }
   ImGui::SeparatorText("Vision layers");
   ImGui::BeginDisabled(s.busy);
@@ -383,6 +389,76 @@ void ScenePanel(Ui&u,const Snapshot&s,Renderer&renderer) {
     !s.frame.contains("boxes")||s.frame.at("boxes").empty()?"No 3D annotations in this input; grid is a reference plane.":
     "Metric annotations in camera FLU; grid is a reference plane.");
 }
+void SurroundPanel(Ui&u,Backend&backend,const Snapshot&s,const std::vector<Json>&datasets) {
+  ImGui::SeparatorText("SURROUND VIEW / FOUR-CAMERA AVM");
+  const bool available=Field(s.source,"dataset_format")=="surround_avm";
+  if(!available) {
+    Text("Open a calibrated front / back / left / right camera group.");
+    Muted("The downloadable AVM example contains four real fisheye images and their original ground calibration.");
+    if(ImGui::Button("Choose AVM example in Datasets")) {
+      for(std::size_t i=0;i<datasets.size();++i)if(Field(datasets[i],"id")=="surround_avm_example")u.dataset_selection=int(i);
+      u.page=4;
+    }
+    ImGui::InputTextWithHint("##AVMInput","Folder containing surround.json",u.source,sizeof(u.source));
+    ImGui::BeginDisabled(s.busy);
+    if(ImGui::Button("Open AVM folder")&&u.source[0])backend.Open(u.source);
+    ImGui::EndDisabled();
+    return;
+  }
+  if(!ImGui::BeginTable("SurroundWorkspace",2,ImGuiTableFlags_Resizable))return;
+  ImGui::TableSetupColumn("Settings",ImGuiTableColumnFlags_WidthFixed,270);
+  ImGui::TableSetupColumn("AVM",ImGuiTableColumnFlags_WidthStretch);
+  ImGui::TableNextColumn();ImGui::BeginChild("SurroundControls",{0,0},true);
+  Text("Ground-plane stitching");
+  const char*modes[]={"Feather blend","Feather + exposure gains","Hard seams (baseline)","Coverage diagnostic","Rectified inputs + AVM"};
+  ImGui::BeginDisabled(s.busy);
+  ImGui::SetNextItemWidth(-1);
+  if(ImGui::Combo("##AVMMode",&u.avm_mode,modes,5)){u.view=3;u.Frame(backend,s);}
+  const char*resolutions[]={"Preview: 960 px","Preview: 1280 px","Preview: 1920 px"};
+  int resolution=u.preview_width<=960?0:u.preview_width<=1280?1:2;
+  ImGui::SetNextItemWidth(-1);
+  if(ImGui::Combo("##AVMResolution",&resolution,resolutions,3)){u.preview_width=resolution==0?960:resolution==1?1280:1920;u.view=3;u.Frame(backend,s);}
+  if(ImGui::Button("Reload images / calibration",{-1,0})){u.playing=false;backend.Open(Field(s.source,"input_path"));}
+  if(ImGui::Button("Datasets",{-1,0}))u.page=4;
+  ImGui::EndDisabled();
+  ImGui::SeparatorText("Input and geometry");
+  ImGui::Text("4 cameras | %d frame groups",s.source.value("count",0));
+  Muted(Field(s.source,"name"));
+  Muted(Field(s.source,"input_path"));
+  Muted("Flat-ground projection. Canvas units: pixels.");
+  Muted("The EGO rectangle marks unobserved vehicle space. No metric depth is estimated.");
+  const auto info=s.frame.value("surround",Json::object());
+  if(info.value("synchronization_verified",false)) {
+    Muted("Recorded per-camera group times");
+    ImGui::Text("Group skew: %.3f ms",info.value("skew_ns",std::int64_t(0))/1e6);
+    Muted("Clock: "+Field(info,"clock_domain"));
+  } else ImGui::TextWrapped("Example still group: original capture times and synchronization are unverified.");
+  if(info.contains("timestamps_ns")&&info.at("timestamps_ns").is_object())for(auto it=info.at("timestamps_ns").begin();it!=info.at("timestamps_ns").end();++it)
+    ImGui::TextWrapped("%s: %s ns",it.key().c_str(),it.value().dump().c_str());
+  if(info.contains("exposure_gains")) {
+    ImGui::SeparatorText("Exposure gains");
+    for(auto it=info.at("exposure_gains").begin();it!=info.at("exposure_gains").end();++it)
+      ImGui::Text("%s: %.3f",it.key().c_str(),it.value().get<double>());
+  }
+  if(u.avm_mode==3)Muted("Coverage: dark = unobserved, green = one camera, blue = two cameras.");
+  if(s.frame.contains("performance")&&ImGui::CollapsingHeader("Processing details")) {
+    const auto&p=s.frame.at("performance");
+    ImGui::Text("Worker: %.2f ms",p.value("worker_total_ms",0.));
+    Muted(info.value("render_cache_hit",false)?"Same group / rendered image reused":"AVM output computed");
+    if(p.contains("stages_ms"))for(auto it=p.at("stages_ms").begin();it!=p.at("stages_ms").end();++it)
+      ImGui::Text("%s: %.2f ms",it.key().c_str(),it.value().get<double>());
+    ImGui::Text("Array cache: %.1f MiB",p.value("cache_bytes",0.)/(1024*1024));
+    Muted("Repeated still previews are not a live-camera FPS benchmark.");
+  }
+  ImGui::EndChild();
+  ImGui::TableNextColumn();ImGui::BeginChild("SurroundImage",{0,0},true);
+  if(u.image.handle) {
+    auto area=ImGui::GetContentRegionAvail();
+    float scale=std::min(area.x/float(u.image.width),area.y/float(u.image.height));
+    ImGui::Image(ImTextureID(u.image.handle),{u.image.width*scale,u.image.height*scale});
+  } else Muted("Waiting for AVM projection...");
+  ImGui::EndChild();ImGui::EndTable();
+}
 void Research(Ui&u,const std::vector<Json>&catalog) {
   ImGui::InputTextWithHint("##ResearchFilter","Filter: segmentation, SLAM, depth, tracking...",u.filter,sizeof(u.filter));
   ImGui::Text("%zu algorithm / research entries",catalog.size());
@@ -564,9 +640,11 @@ void Models(Ui&u,Backend&backend,const Snapshot&s) {
     ImGui::BeginDisabled(s.busy);
     if(ImGui::Button(entry.value("installed",false)?"Verify / install model weights":"Install model weights"))backend.InstallModel(Field(entry,"model"));
     ImGui::EndDisabled();
-    ImGui::BeginDisabled(s.busy||!entry.value("available",false)||s.source.empty());
+    const bool avm_input=Field(s.source,"dataset_format")=="surround_avm";
+    ImGui::BeginDisabled(s.busy||!entry.value("available",false)||s.source.empty()||avm_input);
     if(ImGui::Button("Use model in perception")){u.SelectModel(Field(entry,"model"));u.playing=false;u.page=0;}
     ImGui::EndDisabled();
+    if(avm_input)Muted("Open an individual camera image for 2D perception. AVM is a ground-plane composite.");
     ImGui::Separator();Muted("2D detectors output pixel boxes. Segmentation outputs image labels. Neither produces metric 3D distance by itself.");
     ImGui::EndChild();ImGui::EndTable();
   }
@@ -595,13 +673,13 @@ int main(int argc,char**argv) {
 #endif
     std::string input,scenario="drive",auto_vo,screenshot,initial_view="rgb",initial_model="annotation",dataset_cache_arg,download_dataset;
     int quit_after=0,start_frame=0,run_frames=100,preview_width=960,download_limit_mb=0;
-    bool odometry=false,library=false,dataset_library=false,model_library=false,explicit_demo=false;
+    bool odometry=false,library=false,dataset_library=false,model_library=false,surround=false,explicit_demo=false;
     for(int i=1;i<argc;++i) {
       std::string a=argv[i];auto value=[&]{if(i+1>=argc)throw std::runtime_error("Missing argument after "+a);return std::string(argv[++i]);};
-      if(a=="--help"){std::cout<<"vision_studio [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view odometry|segmentation|detection|rgb|library|datasets|models] [--preview-width 320..1920] [--model MODEL_ID] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1..250] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
+      if(a=="--help"){std::cout<<"vision_studio [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view surround|odometry|segmentation|detection|rgb|library|datasets|models] [--preview-width 320..1920] [--model MODEL_ID|avm_feather|avm_feather_gain|avm_hard|avm_coverage|avm_undistorted] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1..250] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
       if(a=="--input")input=value();else if(a=="--scenario")scenario=value();else if(a=="--frame")start_frame=std::stoi(value());
       else if(a=="--auto-vo")auto_vo=value();else if(a=="--frames")run_frames=std::max(2,std::stoi(value()));
-      else if(a=="--view"){auto v=value();odometry=v=="odometry";library=v=="library";dataset_library=v=="datasets";model_library=v=="models";initial_view=v=="segmentation"?"segmentation":v=="detection"?"detection":"rgb";}
+      else if(a=="--view"){auto v=value();odometry=v=="odometry";library=v=="library";dataset_library=v=="datasets";model_library=v=="models";surround=v=="surround";initial_view=surround?"surround":v=="segmentation"?"segmentation":v=="detection"?"detection":"rgb";}
       else if(a=="--preview-width")preview_width=std::clamp(std::stoi(value()),320,1920);
       else if(a=="--segmentation-model"||a=="--model")initial_model=value();
       else if(a=="--download-dataset")download_dataset=value();
@@ -611,8 +689,11 @@ int main(int argc,char**argv) {
       else if(a=="--demo")explicit_demo=true;
       else throw std::runtime_error("Unknown argument: "+a);
     }
-    const std::vector<std::string> model_ids={"annotation","pphumanseg","deeplabv3_mobilenet","segformer_b0_cityscapes","twinlitenet","nanodet","yolox_s"};
+    const std::vector<std::string> model_ids={"annotation","pphumanseg","deeplabv3_mobilenet","segformer_b0_cityscapes","twinlitenet","nanodet","yolox_s","avm_feather","avm_feather_gain","avm_hard","avm_coverage","avm_undistorted"};
     if(std::find(model_ids.begin(),model_ids.end(),initial_model)==model_ids.end())throw std::runtime_error("Unknown model: "+initial_model);
+    const bool avm_model=initial_model.rfind("avm_",0)==0;
+    if(avm_model&&!surround)throw std::runtime_error("AVM algorithms need --view surround");
+    if(surround&&initial_model!="annotation"&&!avm_model)throw std::runtime_error("Surround view needs an AVM algorithm, not a 2D model");
     const bool detector_model=initial_model=="nanodet"||initial_model=="yolox_s";
     if(initial_view=="segmentation"&&detector_model)throw std::runtime_error("A 2D detector needs --view detection");
     if(initial_view=="detection"&&initial_model!="annotation"&&!detector_model)throw std::runtime_error("Detection view needs nanodet or yolox_s");
@@ -643,7 +724,7 @@ int main(int argc,char**argv) {
     Backend backend(root);backend.Open(input,scenario);DatasetDownload downloader(root);
     glfwSetWindowUserPointer(window,&backend);
     glfwSetDropCallback(window,[](GLFWwindow*w,int count,const char**paths){if(count>0)static_cast<Backend*>(glfwGetWindowUserPointer(w))->Open(paths[0]);});
-    auto catalog=Catalog(root);auto datasets=Datasets(root);Ui u;u.page=model_library?5:dataset_library?4:library?2:odometry?1:0;u.preview_width=preview_width;
+    auto catalog=Catalog(root);auto datasets=Datasets(root);Ui u;u.page=surround?6:model_library?5:dataset_library?4:library?2:odometry?1:0;u.preview_width=preview_width;
     std::snprintf(u.dataset_folder,sizeof(u.dataset_folder),"%s",settings.dataset_cache.u8string().c_str());
     u.download_budget_mb=int(settings.download_max_bytes/1'000'000);u.settings_error=settings.warning;
     for(std::size_t i=0;i<datasets.size();++i)if(datasets[i].value("default_dataset",false))u.dataset_selection=int(i);
@@ -653,7 +734,8 @@ int main(int argc,char**argv) {
       u.dataset_selection=int(entry-datasets.begin());u.page=4;settings.open_after_download=true;
       if(!downloader.Start(download_dataset,settings.dataset_cache,settings.download_max_bytes))throw std::runtime_error("Could not start dataset download");
     }
-    u.view=initial_view=="segmentation"?1:initial_view=="detection"?2:0;
+    u.view=surround?3:initial_view=="segmentation"?1:initial_view=="detection"?2:0;
+    u.avm_mode=initial_model=="avm_feather_gain"?1:initial_model=="avm_hard"?2:initial_model=="avm_coverage"?3:initial_model=="avm_undistorted"?4:0;
     u.model=initial_model=="pphumanseg"?1:initial_model=="deeplabv3_mobilenet"?2:initial_model=="segformer_b0_cityscapes"?3:initial_model=="twinlitenet"?4:0;
     u.detector=initial_model=="yolox_s";u.limit=run_frames;
     if(model_library)u.wanted_model=initial_model;
@@ -677,8 +759,12 @@ int main(int argc,char**argv) {
         u.remembered_generation=s.source_generation;
         try{settings.Remember(s.source);}catch(const std::exception&e){u.settings_error=e.what();}
       }
-      if(u.seen_generation!=s.source_generation) {
+      if(!s.source.empty()&&u.seen_generation!=s.source_generation) {
         u.seen_generation=s.source_generation;u.playing=false;u.pending_ticket=0;u.needs_frame=u.view||!u.overlays||u.preview_width!=960;
+        if(Field(s.source,"dataset_format")=="surround_avm") {
+          u.view=3;u.needs_frame=true;
+          if(u.page==0||u.page==1||u.page==6)u.page=6;
+        } else if(u.view==3){u.view=0;u.needs_frame=true;if(u.page==6&&!surround)u.page=0;}
       }
       if(u.pending_ticket&&s.frame_ticket>=u.pending_ticket)u.pending_ticket=0;
       if(!s.error.empty()){u.playing=false;u.pending_ticket=0;}
@@ -694,8 +780,8 @@ int main(int argc,char**argv) {
       ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
       ImGui::Begin("Vision Studio shell",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
       Text("VISION STUDIO");ImGui::SameLine(180);Muted("Camera perception  /  3D inspection  /  ADAS experiments");
-      const char*pages[]={"Perception","Odometry / SLAM","Algorithm library","Experiments","Datasets","Models"};
-      for(int i=0;i<6;++i){if(i)ImGui::SameLine();const bool selected=u.page==i;
+      const char*pages[]={"Perception","Odometry / SLAM","Algorithm library","Experiments","Datasets","Models","Surround view"};
+      for(int i=0;i<7;++i){if(i)ImGui::SameLine();const bool selected=u.page==i;
         if(selected)ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});
         if(ImGui::Button(pages[i]))u.page=i;if(selected)ImGui::PopStyleColor();}
       ImGui::Separator();
@@ -705,6 +791,7 @@ int main(int argc,char**argv) {
       else if(u.page==3)Reports(s,backend);
       else if(u.page==4)DatasetLibrary(u,backend,s,settings,downloader,download,datasets);
       else if(u.page==5)Models(u,backend,s);
+      else if(u.page==6)SurroundPanel(u,backend,s,datasets);
       else if(ImGui::BeginTable("Workspace",3,ImGuiTableFlags_Resizable)) {
         ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthFixed,280);
         ImGui::TableSetupColumn("Camera",ImGuiTableColumnFlags_WidthStretch,1);

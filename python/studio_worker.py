@@ -70,6 +70,37 @@ class Engine:
     def cache_bytes(self):
         size=0 if self.cached_frame is None else self.cached_frame[0].nbytes
         return int(size+sum(mask.nbytes for mask,_ in self.mask_cache.values()))
+    def surround_frame(self,r,index,preview_width,started):
+        from studio_surround import MODES
+        if r["op"]!="frame" or r.get("view","rgb") not in {"rgb","surround"}:
+            raise ValueError("AVM needs its surround view; pinhole VO and 2D perception views are separate inputs")
+        mode=r.get("model","avm_feather")
+        if mode=="annotation":mode="avm_feather"
+        if mode not in MODES:raise ValueError("Unknown AVM algorithm/view")
+        image,info=self.source.surround_frame(index,mode)
+        stages=dict(info["stages_ms"])
+        result={"index":index,"timestamp_ns":self.source.timestamp_ns(index),
+            "relative_time_s":self.source.time(index),"camera_view":"four-camera ground-plane AVM",
+            "view":"surround","model":mode,"surround":info,"boxes":[],"tracks":[],"events":[],
+            "event_state":{},"tracking":{"state":"suppressed","reset_reason":"AVM provides no metric 3D object tracks"},
+            "geometry_source":"calibrated_ground_plane_projection","overlays":False}
+        pixels=None
+        if r.get("image",True):
+            stage=time.perf_counter()
+            scale=min(1.,preview_width/image.shape[1])
+            if scale!=1:image=cv2.resize(image,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
+            stages["overlay_resize"]=(time.perf_counter()-stage)*1000
+            stage=time.perf_counter()
+            rgba=cv2.cvtColor(image,cv2.COLOR_BGR2RGBA)
+            pixels=rgba.tobytes()
+            stages["rgba_pack"]=(time.perf_counter()-stage)*1000
+            result.update(width=rgba.shape[1],height=rgba.shape[0])
+        result["image_bytes"]=0 if pixels is None else len(pixels)
+        result["performance"]={"stages_ms":stages,"worker_total_ms":(time.perf_counter()-started)*1000,
+            "frame_cache_hit":info["frame_cache_hit"],"avm_render_cache_hit":info["render_cache_hit"],
+            "cache_bytes":self.source.cache_bytes(),"preview_width":preview_width,
+            "scope":"AVM decode/remap/blend/layout; excludes one-time map setup, IPC, rendering and display"}
+        return result,pixels
     def handle(self,r):
         started=time.perf_counter()
         op=r["op"]
@@ -168,8 +199,17 @@ class Engine:
         if not isinstance(r.get("index"),int) or isinstance(r.get("index"),bool):
             raise ValueError("Frame index must be an integer")
         requested_view=r.get("view","rgb")
-        if requested_view not in {"rgb","segmentation","detection"}:
+        if requested_view not in {"rgb","segmentation","detection","surround"}:
             raise ValueError("Unknown camera view")
+        preview_width=r.get("preview_width",960)
+        if not isinstance(preview_width,int) or isinstance(preview_width,bool) or not 320<=preview_width<=1920:
+            raise ValueError("Preview width must be an integer between 320 and 1920")
+        i=r["index"]
+        if not 0<=i<self.source.count:raise ValueError("Frame outside source")
+        if getattr(self.source,"dataset_format","")=="surround_avm":
+            return self.surround_frame(r,i,preview_width,started)
+        if requested_view=="surround":
+            raise ValueError("Open a calibrated four-camera AVM dataset for surround view")
         selected_model=r.get("model",r.get("segmentation_model","annotation"))
         segmentation_models={ident for ident,spec in MODEL_REGISTRY.items() if spec["task"]=="segmentation"}
         detection_models={ident for ident,spec in MODEL_REGISTRY.items() if spec["task"]=="detection_2d"}
@@ -177,11 +217,6 @@ class Engine:
             raise ValueError("Unknown segmentation model")
         if requested_view=="detection" and selected_model not in detection_models:
             raise ValueError("Unknown 2D detection model")
-        preview_width=r.get("preview_width",960)
-        if not isinstance(preview_width,int) or isinstance(preview_width,bool) or not 320<=preview_width<=1920:
-            raise ValueError("Preview width must be an integer between 320 and 1920")
-        i=r["index"]
-        if not 0<=i<self.source.count: raise ValueError("Frame outside source")
         stage=time.perf_counter()
         image,boxes,frame_hit=self.frame(i)
         stages={"decode":(time.perf_counter()-stage)*1000}

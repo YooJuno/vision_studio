@@ -695,7 +695,55 @@ def fetch_kitti_raw(item,cache,budget):
         "duration_s":relative_ns[-1]/1e9,"reused_files":sum(bool(entry.get("reused_local_file")) for entry in files)}
 
 
-SAMPLERS={"camvid":fetch_camvid,"tum_prefix":fetch_tum,"kitti_raw":fetch_kitti_raw}
+def fetch_surround(item,cache,budget):
+    """Pinned four-view still example, original calibration and MIT notice."""
+    root=cache/item["id"]
+    if verified_existing(root,budget):
+        return {"dataset":item["id"],"path":str(root),"frames":1,"cached":True}
+    mark_incomplete(item,root)
+    artifacts=item["source"]["artifacts"]
+    budget.emit(phase="downloading",files_done=0,files_total=len(artifacts)+1)
+    files=[]
+    for index,artifact in enumerate(artifacts):
+        budget.checkpoint()
+        record=fetch_file(item["source"]["base_url"]+artifact["path"],root,
+            artifact["path"],budget,artifact["sha256"])
+        if record["bytes"]!=artifact["bytes"]:
+            raise DownloadError("Pinned AVM example size mismatch")
+        files.append(record)
+        budget.emit(files_done=index+1)
+    # Supplied homographies target the upstream rectangular ground canvas.
+    layout={"front":([0,0,1200,550],0),"back":([0,1050,1200,550],180),
+            "left":([0,0,500,1600],270),"right":([700,0,500,1600],90)}
+    manifest={"schema_version":1,"kind":"surround_avm","name":item["name"],
+        "canvas":{"width":1200,"height":1600,"units":"pixels","vehicle_rect":[500,550,700,1050]},
+        "cameras":[{"id":name,"model":"opencv_fisheye","calibration":f"yaml/{name}.yaml",
+            "roi":roi,"rotation_deg":rotation} for name,(roi,rotation) in layout.items()],
+        "frames":[{"images":{name:f"images/{name}.png" for name in layout}}],
+        "provenance":{"revision":item["source"]["revision"],"repository":item["homepage"],
+            "layout_source":item["source"]["base_url"]+"surround_view/param_settings.py",
+            "timing":"Supplied four-camera example group; no capture timestamps or verified synchronization"}}
+    files.append(json_file(root,"surround.json",manifest,replace=True))
+    budget.emit(phase="validating",message="Checking four images, camera models and ground projection",files_done=len(files))
+    from studio_surround import SurroundSource
+    source=SurroundSource(root)
+    source.frame(0)
+    if any(not camera.valid.any() for camera in source.cameras.values()):
+        raise DownloadError("AVM example has a camera without valid ground coverage")
+    complete={"schema_version":1,"complete":True,"dataset":item["name"],
+        "dataset_format":"surround_avm","official_page":item["homepage"],"license":item["license"],
+        "source_revision":item["source"]["revision"],"frame_count":1,"camera_count":4,
+        "independent_samples":True,"temporal_sequence":False,"timestamps_available":False,
+        "synchronization_verified":False,"vo_supported":False,"calibration_available":True,
+        "calibration_kind":"Original per-camera fisheye K,D,scale,shift and planar homographies; not metric extrinsics",
+        "geometry_source":"calibrated_ground_plane_projection","canvas_units":"pixels",
+        "files":files,"publication":"Ignored local cache; retain original LICENSE and provenance"}
+    budget.checkpoint()
+    json_file(root,"SOURCE.json",complete,replace=True)
+    return {"dataset":item["id"],"path":str(root),"frames":1,"cameras":4}
+
+
+SAMPLERS={"camvid":fetch_camvid,"tum_prefix":fetch_tum,"kitti_raw":fetch_kitti_raw,"surround_avm":fetch_surround}
 
 
 def fetch_dataset(dataset_id,cache=DEFAULT_CACHE,progress=None,cancel=None,max_bytes=DEFAULT_LIMIT):

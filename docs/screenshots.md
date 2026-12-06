@@ -1,13 +1,14 @@
 # 실행 화면: 출처, 결과의 의미, 재현 방법
 
-최근 대화에서 확인한 일곱 화면의 설명이다. 네이티브 앱 화면은 macOS / Apple M1 Pro / OpenGL에서 캡처했고, 딥러닝 결과는 CPU로 실제 추론했다. 세 모델 비교 이미지는 같은 입력에서 얻은 결과를 나란히 배치한 파생 이미지다.
+기존 일곱 화면과 새 4카메라 AVM 화면의 설명이다. 네이티브 앱 화면은 macOS / Apple M1 Pro / OpenGL에서 캡처했고, 딥러닝 결과는 CPU로 실제 추론했다. 세 모델 비교 이미지는 같은 입력에서 얻은 결과를 나란히 배치한 파생 이미지다.
 
 ## 사진 위치와 공개 범위
 
-합성 장면과 원본 데이터가 보이지 않는 앱 UI는 `docs/images`에 포함한다. KITTI·CamVid 원본이 보이는 캡처와 모델 비교 이미지는 ignored `.cache`에 보관한다. 따라서 GitHub에는 아래 일곱 화면의 **설명과 재현 명령**이 있고, 실제 데이터가 보이는 사진 파일은 로컬에 있다. GitHub에서 없는 이미지를 깨진 링크로 표시하지 않도록 로컬 파일 경로는 코드로 적었다.
+합성 장면과 원본 데이터가 보이지 않는 앱 UI는 `docs/images`에 포함한다. KITTI·CamVid·AVM 예제 원본이 보이는 캡처와 모델 비교 이미지는 ignored `.cache`에 보관한다. 따라서 GitHub에는 아래 여덟 화면의 **설명과 재현 명령**이 있고, 실제 데이터가 보이는 사진 파일은 로컬에 있다. GitHub에서 없는 이미지를 깨진 링크로 표시하지 않도록 로컬 파일 경로는 코드로 적었다.
 
 | 화면 | 입력·결과 출처 | 로컬 PNG 경로 또는 저장소 이미지 |
 | --- | --- | --- |
+| [8. 실제 4카메라 AVM](#surround) | 공개 실제 어안 이미지 + 원본 보정·바닥 합성 | `.cache/surround-native.png` |
 | [1. YOLOX 객체 인식](#yolox) | CamVid 영상 + 실제 2D 모델 예측 | `.cache/yolox-native.png` |
 | [2. TwinLiteNet 도로·차선](#twinlitenet) | KITTI Raw 영상 + 실제 분할 예측 | `.cache/twinlitenet-native.png` |
 | [3. KITTI 3D 차량](#kitti-3d) | KITTI Object 영상 + 제공된 3D 정답 | `.cache/kitti-object-native.png` |
@@ -158,6 +159,22 @@ SegFormer의 Cityscapes19, CamVid 정답의 32클래스, 검출기의 COCO80은 
 ```
 
 사진의 `Weights verified`는 캡처한 개발 환경에 해당 모델이 설치되고 파일 검증이 끝난 상태다. 새로 복제한 환경에도 가중치가 포함되어 있다는 뜻은 아니다. `Use model in perception`으로 현재 입력에 적용하며, 설치·실행할 수 없을 때는 실제 런타임 상태와 오류를 표시한다. [여섯 모델의 설치와 출력 계약](models.md)을 참고한다.
+
+<a id="surround"></a>
+
+## 8. 실제 4카메라 서라운드뷰 / AVM
+
+**사진:** `.cache/surround-native.png`. 앞·뒤·좌·우 네 영상은 Zhao Liang의 공개 AVM 예제에서 내려받은 실제 960×640 어안 이미지다. 오른쪽은 원본 K·D·보정 영상 scale/shift·homography로 바닥에 투영하고 feather와 노출 gain을 적용한 결과다. 네 영상을 타일로만 나열한 것이 아니라 하나의 조감 영상을 실제 계산한다.
+
+앱의 Surround view 탭에서 hard seams·feather·노출 보정·coverage·왜곡 제거 보기를 바꾼다. 중앙 EGO 도형은 관측하지 못한 차량 영역이다. 픽셀 단위 바닥 합성으로, metric 3D 객체나 학습 기반 공간 복원을 나타내지 않는다. 이 예제에는 촬영 시각이 없어 동기화된 주행 영상이나 실시간 캡처 성능으로 표시하지 않는다.
+
+```sh
+./build/vision_studio --download-dataset surround_avm_example \
+  --download-max-mb 10 --view surround --model avm_feather_gain \
+  --preview-width 1920 --screenshot .cache/surround-native.ppm --quit-after 16
+```
+
+원본 라이선스는 MIT / copyright 2020 Zhao Liang이며 원본 notice와 pinned revision을 보존한다. 실제 입력 사진과 캡처는 ignored 캐시에 있고, [전용 문서](surround-view.md)에는 원본 파일 목록·입력 형식·검증·한계가 있다.
 
 ## 데이터셋 관리 화면과 다음 3D 단계
 

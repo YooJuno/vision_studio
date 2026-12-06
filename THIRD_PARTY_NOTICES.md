@@ -58,6 +58,8 @@ Their licenses and any separately obtained model or dataset terms continue to ap
 
 ## Images and datasets
 
+The executable four-camera AVM example is from [Zhao Liang's surround-view-system-introduction](https://github.com/neozhaoliang/surround-view-system-introduction/tree/d7abb757203f608901b461eda4c6a5364e71d0d1), copyright 2020 Zhao Liang, MIT. The camera calibration/layout convention in python/studio_surround.py and the generated input manifest follows that reference. The [original license](third_party/notices/surround-view-system-introduction-LICENSE.txt) is retained in this repository and downloaded with the four images and calibration files. Artifact sizes and SHA256 values are pinned in config/datasets.json. No upstream Python is imported or executed; original example images remain in the ignored dataset cache. See [the AVM guide](docs/surround-view.md) for projection, pixel units and unavailable capture timestamps.
+
 The built-in example is generated synthetic geometry and camera imagery. Its object boxes and camera poses are ground truth from the generator, not results from a learned detector or external SLAM engine.
 
 User recordings and public datasets remain separate from the source repository and retain their own terms. Screenshots added to the documentation must identify the data source and whether boxes are ground truth or predictions. No third-party dataset is relicensed by the Studio MIT license.

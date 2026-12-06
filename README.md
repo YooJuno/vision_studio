@@ -10,7 +10,7 @@
 
 ## 실행 화면과 설명
 
-[화면별 설명과 재현 방법](docs/screenshots.md)에 최근 확인한 일곱 화면을 모았다. 각 화면의 입력 데이터, 모델·알고리즘, 색과 박스의 의미, 실행 명령, 실제 예측·정답·합성 결과의 구분을 확인할 수 있다.
+[화면별 설명과 재현 방법](docs/screenshots.md)에 기존 일곱 화면과 새 4카메라 AVM 화면을 모았다. 각 화면의 입력 데이터, 모델·알고리즘, 색과 박스의 의미, 실행 명령, 실제 예측·정답·합성 결과의 구분을 확인할 수 있다.
 
 | 화면 | 확인할 내용 |
 | --- | --- |
@@ -21,6 +21,7 @@
 | [120프레임 이동 궤적](docs/screenshots.md#odometry) | ORB 단안 VO의 실제 출력과 arbitrary scale |
 | [앞차 출발 ADAS 실험](docs/screenshots.md#adas) | 합성 정답 박스·자차 상태로 실행한 이벤트 규칙 |
 | [모델 관리](docs/screenshots.md#models) | 여섯 모델의 설치·검증·클래스·CPU 런타임 |
+| [4카메라 AVM](docs/screenshots.md#surround) | 실제 어안 이미지·원본 보정·바닥 투영·블렌딩 |
 
 ![합성 정답 박스로 앞차 출발 규칙을 확인하는 실제 앱 화면](docs/images/adas-synthetic.png)
 
@@ -40,10 +41,22 @@
 | 궤적 | TUM 형식 불러오기·내보내기, 알고리즘별 궤적과 실행 기록 |
 | 실험 기록 | 입력, 보정·시간 정보, 프레임별 상태와 처리 시간, 거리 단위가 포함된 실행 manifest |
 | 데이터셋·성능 | 앱 내 다운로드·진행률·취소·재개·저장 위치·최근 입력, 단계별 시간·전송량 |
+| 서라운드뷰 / AVM | 실제 4카메라 예제, 어안 보정·바닥 투영, hard/feather/노출 보정 합성, 전용 탭 |
 
 기본 합성 장면의 박스와 카메라 위치는 **생성한 정답 데이터**다. 학습 모델의 검출 결과나 SLAM이 복원한 지도처럼 표시하지 않는다. 실제 이미지의 3D 박스는 입력에 해당 정답 라벨이 있을 때만 나타난다.
 
 내장 VO는 단안의 상대 이동을 추정하는 기준선이다. 이동 거리의 단위는 **arbitrary**이며, 실제 미터 단위의 거리나 완성된 SLAM 결과로 취급하지 않는다. 루프 클로저와 재위치 인식은 내장 VO에 포함되어 있지 않다.
+
+## 서라운드뷰 / AVM
+
+**Surround view → Choose AVM example in Datasets**에서 실제 앞·뒤·좌·우 어안 이미지와 원본 보정값을 받는다. 약 5.46MB의 공개 예제를 검증한 뒤 네 입력과 바닥 조감 영상을 함께 표시한다. hard seams, feather blend, 노출 gain 보정, coverage·왜곡 제거 보기를 전환할 수 있다.
+
+```sh
+./build/vision_studio --download-dataset surround_avm_example \
+  --download-max-mb 10 --view surround --model avm_feather_gain
+```
+
+이 예제는 촬영 시각이 없는 네 장의 묶음이다. 바닥 평면과 픽셀 canvas에 대한 합성이며 metric 3D 복원이나 실시간 캡처 검증은 아니다. 시각이 있는 이미지 시퀀스는 명시적 네 카메라 그룹과 ns skew 조건으로 가져온다. [서라운드뷰 알고리즘·데이터·입력 형식·실행 화면](docs/surround-view.md)을 참고한다.
 
 ## SLAM·오돔 확장
 
@@ -121,7 +134,7 @@ Windows는 Visual Studio의 C++ 빌드 도구와 고정된 vcpkg baseline을 사
 
 자기 영상이나 이미지 폴더를 열 수 있다. KITTI 카메라 데이터에서는 이미지 폴더, 카메라 보정 파일, 대응하는 3D 라벨을 함께 사용한다. 데이터셋마다 이미지·라벨·보정 파일 구성이 다르므로 [입력과 좌표계](docs/data-contract.md)를 먼저 확인한다.
 
-**Datasets → Download dataset**에서 KITTI 연속 120프레임, CamVid 분할 예제, TUM RGB 일부를 직접 받는다. 저장 위치와 작업별 한도(기본 160MB)를 설정하고, 진행률·취소·재개·검증 후 자동 열기를 사용한다. 로컬 폴더를 가져오거나 최근 입력을 다시 열 수 있으며 마지막 성공한 데이터셋을 다음 실행에 복원한다. 원본은 기본 `.cache/examples` 또는 선택한 저장 폴더에 두며 저장소에 넣지 않는다.
+**Datasets → Download dataset**에서 4카메라 AVM 예제, KITTI 연속 120프레임, CamVid 분할 예제, TUM RGB 일부를 직접 받는다. 저장 위치와 작업별 한도(기본 160MB)를 설정하고, 진행률·취소·재개·검증 후 자동 열기를 사용한다. 로컬 폴더를 가져오거나 최근 입력을 다시 열 수 있으며 마지막 성공한 데이터셋을 다음 실행에 복원한다. 원본은 기본 `.cache/examples` 또는 선택한 저장 폴더에 두며 저장소에 넣지 않는다.
 
 ~~~sh
 python3 python/fetch_examples.py --list
@@ -156,11 +169,12 @@ ctest --test-dir build --output-on-failure
 - [데이터·좌표계·궤적 계약](docs/data-contract.md)
 - [공식 데이터셋과 작은 샘플](docs/datasets.md)
 - [실행 가능한 모델과 설치](docs/models.md)
+- [서라운드뷰 / AVM](docs/surround-view.md)
 - [화면별 설명과 재현 방법](docs/screenshots.md)
 - [실시간 3D 장면 복원 연구 경로](docs/scene-reconstruction.md)
 - [빌드와 실행](docs/building.md)
 - [성능 측정](docs/performance.md)
 
-서라운드 뷰 보정·합성, 학습 기반 3D 검출과 차선·주행 가능 영역의 3D 표현, 외부 SLAM 엔진별 실행 검증, ADAS 시나리오 평가를 단계적으로 연결한다. 차량 제어와 완성된 자율주행 시스템은 이 첫 버전의 제공 범위에 포함하지 않는다.
+실시간 네 카메라 캡처·자동 내외부 보정, 학습 기반 3D 검출과 차선·주행 가능 영역의 3D 표현, 외부 SLAM 엔진별 실행 검증, ADAS 시나리오 평가를 단계적으로 연결한다. 차량 제어와 완성된 자율주행 시스템은 이 첫 버전의 제공 범위에 포함하지 않는다.
 
 원본 Studio 코드는 [MIT](LICENSE)다. 외부 구성 요소와 엔진·데이터·가중치의 이용 조건은 [third-party notices](THIRD_PARTY_NOTICES.md)에 구분해 기록한다.

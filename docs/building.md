@@ -88,6 +88,8 @@ PPM은 실제 프레임버퍼 캡처다. 합성 예제를 캡처했다면 합성
 
 ## 명령줄 VO 실행
 
+4카메라 AVM은 `--download-dataset surround_avm_example --view surround`로 열 수 있다. 보정·입력 manifest·합성 방식·캡처 명령은 [서라운드뷰 문서](surround-view.md)에 있다.
+
 ~~~sh
 .venv/bin/python python/run_vo.py --input demo --scenario drive --algorithm orb_vo --output runs/orb-demo --evaluate-demo --preview .cache/orb-preview.png
 .venv/bin/python python/run_vo.py --input /path/to/camera-sequence --algorithm klt_vo --output runs/klt-sequence
