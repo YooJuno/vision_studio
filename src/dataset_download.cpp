@@ -46,7 +46,16 @@ public:
   Child() = default;
   Child(const Child&) = delete;
   Child& operator=(const Child&) = delete;
-  ~Child() { Stop(); }
+  ~Child() {
+    Stop();
+#ifdef _WIN32
+    // Keep process handles alive through RemoveOwnedLock: cleanup must refer
+    // to the same process objects whose membership/termination we observed.
+    for (const auto& member : members_) CloseHandle(member.handle);
+    if (process_) CloseHandle(process_);
+    if (job_) CloseHandle(job_);
+#endif
+  }
 
   void Open(const fs::path& python, const std::vector<fs::path>& arguments, const fs::path& log) {
 #ifdef _WIN32
@@ -85,9 +94,19 @@ public:
     startup.hStdInput = input;
     startup.hStdOutput = child_output;
     startup.hStdError = error;
+    job_ = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!job_ || !SetInformationJobObject(job_, JobObjectExtendedLimitInformation,
+                                          &limits, sizeof(limits))) {
+      const auto job_error = GetLastError();
+      CloseHandle(input); CloseHandle(error); CloseHandle(child_output);
+      throw std::runtime_error("Cannot create dataset process job (Windows error " +
+                               std::to_string(job_error) + ")");
+    }
     PROCESS_INFORMATION process{};
     const bool ok = CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, TRUE,
-                                  CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != 0;
+                                  CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &process) != 0;
     const auto code = ok ? ERROR_SUCCESS : GetLastError();
     CloseHandle(input);
     CloseHandle(error);
@@ -96,7 +115,19 @@ public:
                                      std::to_string(code) + ")");
     process_ = process.hProcess;
     pid_ = process.dwProcessId;
+    // A Windows venv python.exe is a launcher, not the final interpreter.
+    // Assign it before any code runs so its interpreter and nested-job
+    // descendants cannot escape the process tree we own.
+    if (!AssignProcessToJobObject(job_, process_)) {
+      const auto job_error = GetLastError();
+      CloseHandle(process.hThread);
+      throw std::runtime_error("Cannot assign dataset worker to its job (Windows error " +
+                               std::to_string(job_error) + ")");
+    }
+    const auto resumed = ResumeThread(process.hThread);
     CloseHandle(process.hThread);
+    if (resumed == static_cast<DWORD>(-1))
+      throw std::runtime_error("Cannot resume dataset worker");
 #else
     int output[2];
 #ifdef __linux__
@@ -144,10 +175,17 @@ public:
   bool Exited() {
     if (exited_) return true;
 #ifdef _WIN32
+    CaptureMembers();
     if (!process_ || WaitForSingleObject(process_, 0) != WAIT_OBJECT_0) return false;
     DWORD code = 1;
     GetExitCodeProcess(process_, &code);
     exit_code_ = static_cast<int>(code);
+    // The launcher's exit alone does not prove its interpreter has stopped.
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+    if (!QueryInformationJobObject(job_, JobObjectBasicAccountingInformation,
+                                    &accounting, sizeof(accounting), nullptr))
+      throw std::runtime_error("Cannot query dataset process job");
+    if (accounting.ActiveProcesses) return false;
 #else
     if (pid_ <= 0) return false;
     int status = 0;
@@ -190,13 +228,21 @@ public:
   // Only called here on close, protocol failure or an expired deadline.
   void Stop() noexcept {
 #ifdef _WIN32
-    if (process_) {
-      if (!exited_) {
-        TerminateProcess(process_, 1);
-        exited_ = WaitForSingleObject(process_, 5000) == WAIT_OBJECT_0;
-      }
-      CloseHandle(process_); process_ = nullptr;
-    }
+    if (stopped_) return;
+    stopped_ = true;
+    // Capture real interpreter handles before terminating the launcher: its
+    // own kill-on-close job may otherwise remove them from the PID list.
+    try { CaptureMembers(); } catch (...) {}
+    if (job_) TerminateJobObject(job_, 1);
+    // Also handles launch failure before assignment, while still suspended.
+    if (process_ && WaitForSingleObject(process_, 0) != WAIT_OBJECT_0) TerminateProcess(process_, 1);
+    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    const auto wait = [&](HANDLE handle) {
+      const auto remaining = std::chrono::duration_cast<Milliseconds>(deadline - Clock::now()).count();
+      return WaitForSingleObject(handle, static_cast<DWORD>(std::max<std::int64_t>(0, remaining))) == WAIT_OBJECT_0;
+    };
+    exited_ = process_ && wait(process_);
+    for (const auto& member : members_) wait(member.handle);
     if (read_) { CloseHandle(read_); read_ = nullptr; }
 #else
     if (pid_ > 0 && !exited_) {
@@ -208,12 +254,64 @@ public:
     if (read_ >= 0) { close(read_); read_ = -1; }
 #endif
   }
-  bool ConfirmedExited() const { return exited_; }
+  bool OwnsExitedPid(std::uint64_t owner) const {
+#ifdef _WIN32
+    HANDLE owned = owner == Pid() ? process_ : nullptr;
+    for (const auto& member : members_)
+      if (owner == member.pid) owned = member.handle;
+    if (!owned || WaitForSingleObject(owned, 0) != WAIT_OBJECT_0) return false;
+    // Conservatively reject a reused PID belonging to a different process
+    // object; never infer ownership from an arbitrary dead PID in a lock.
+    HANDLE current = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                 static_cast<DWORD>(owner));
+    if (!current) return GetLastError() == ERROR_INVALID_PARAMETER;
+    FILETIME created{}, exited{}, kernel{}, user{}, current_created{}, unused1{}, unused2{}, unused3{};
+    const bool same = GetProcessTimes(owned, &created, &exited, &kernel, &user) &&
+      GetProcessTimes(current, &current_created, &unused1, &unused2, &unused3) &&
+      created.dwLowDateTime == current_created.dwLowDateTime && created.dwHighDateTime == current_created.dwHighDateTime &&
+      WaitForSingleObject(current, 0) == WAIT_OBJECT_0;
+    CloseHandle(current);
+    return same;
+#else
+    return owner == Pid() && exited_;
+#endif
+  }
 
 private:
 #ifdef _WIN32
-  HANDLE process_{nullptr}, read_{nullptr};
+  struct Member { DWORD pid; HANDLE handle; };
+  void CaptureMembers() {
+    if (!job_) return;
+    // The list includes all nested jobs (including CPython's venv job).
+    // Verify membership again after OpenProcess to reject PID-reuse races.
+    for (std::size_t capacity = 16; capacity <= 4096; capacity *= 2) {
+      std::vector<ULONG_PTR> storage(capacity + 2);
+      auto* list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(storage.data());
+      const auto bytes = static_cast<DWORD>(storage.size() * sizeof(ULONG_PTR));
+      if (!QueryInformationJobObject(job_, JobObjectBasicProcessIdList, list, bytes, nullptr)) {
+        if (GetLastError() == ERROR_MORE_DATA) continue;
+        throw std::runtime_error("Cannot enumerate dataset worker processes");
+      }
+      if (list->NumberOfProcessIdsInList < list->NumberOfAssignedProcesses) continue;
+      for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i) {
+        const auto pid = static_cast<DWORD>(list->ProcessIdList[i]);
+        if (pid == pid_ || std::any_of(members_.begin(), members_.end(),
+                                      [&](const auto& member) { return member.pid == pid; })) continue;
+        HANDLE handle = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!handle) continue; // It may have exited between enumeration and open.
+        BOOL owned = FALSE;
+        if (!IsProcessInJob(handle, job_, &owned) || !owned) { CloseHandle(handle); continue; }
+        try { members_.push_back({pid, handle}); }
+        catch (...) { CloseHandle(handle); throw; }
+      }
+      return;
+    }
+    throw std::runtime_error("Dataset process job has too many processes");
+  }
+  HANDLE process_{nullptr}, read_{nullptr}, job_{nullptr};
+  std::vector<Member> members_;
   DWORD pid_{};
+  bool stopped_{};
 #else
   pid_t pid_{-1};
   int read_{-1};
@@ -232,13 +330,12 @@ std::uint64_t Number(const Json& event, const char* key, std::uint64_t fallback)
 }
 
 void RemoveOwnedLock(const fs::path& cache, const Child& child) noexcept {
-  if (!child.Pid() || !child.ConfirmedExited()) return;
   try {
     const auto path = cache / "dataset-download.lock";
     if (fs::symlink_status(path).type() != fs::file_type::regular || fs::file_size(path) > 64) return;
     std::ifstream stream(path);
     std::uint64_t owner = 0;
-    if (!(stream >> owner) || owner != child.Pid()) return;
+    if (!(stream >> owner) || !child.OwnsExitedPid(owner)) return;
     std::string extra;
     if (stream >> extra) return;
     stream.close();

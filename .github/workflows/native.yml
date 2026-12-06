@@ -103,6 +103,10 @@ jobs:
           mkdir -p .cache
           xvfb-run -a ./build/vision_studio --demo --screenshot .cache/ci-startup.ppm --quit-after 100
           test -s .cache/ci-startup.ppm
+          xvfb-run -a ./build/vision_studio --demo --view models --screenshot .cache/ci-models.ppm --quit-after 20
+          test -s .cache/ci-models.ppm
+          xvfb-run -a ./build/vision_studio --demo --view datasets --screenshot .cache/ci-datasets.ppm --quit-after 20
+          test -s .cache/ci-datasets.ppm
 
       - name: Upload diagnostic logs and smoke capture
         if: always()
@@ -115,3 +119,5 @@ jobs:
           path: |
             build/Testing/Temporary/LastTest.log
             .cache/ci-startup.ppm
+            .cache/ci-models.ppm
+            .cache/ci-datasets.ppm
