@@ -8,6 +8,7 @@
 |---|---|---|
 | 네이티브 화면 | C++17, GLFW/GLEW, Dear ImGui, OpenGL3.2 | 카메라 texture, 3D 박스·선·점·궤적. 렌더러는 코어 데이터와 분리 |
 | 영상 backend | Python, NumPy, OpenCV, 별도 지속 worker | 원본 영상 처리와 JSON/RGBA 전달. 미리보기 크기와 알고리즘 입력 크기를 구분 |
+| C++ 계산 모듈 | 2D IoU·gated assignment·Kalman, 2D 점유 격자 Bresenham ray, A* 탐색 | 앱에서 C++17 라이브러리를 사용. Python은 배열·입력 형식과 모델 worker를 연결 |
 | 데이터 | KITTI 영상·보정·GT, EuRoC/TUM 포맷, 원본 정수 ns, 앱 내 bounded sample download | 다운로드/포맷 지원과 실제 센서 payload·시각·보정의 가용성은 별도 metadata |
 | VO | ORB 또는 KLT+essential matrix | 단안 arbitrary scale, loop closure 없음. GT 3D 박스와 metric 결과처럼 자동 결합하지 않음 |
 | 2D 모델 | 선택형 YOLOX/NanoDet 검출, DeepLab/SegFormer 분할, TwinLiteNet 도로·차선 | 실제 모델 예측. 검출은 픽셀 박스, 분할은 원본 해상도의 class ID. [모델별 범위](models.md) |

@@ -27,7 +27,7 @@ struct DatasetDownloadOptions {
 class DatasetDownload {
 public:
   explicit DatasetDownload(std::filesystem::path root, std::filesystem::path python = {},
-                           DatasetDownloadOptions options = {});
+                           DatasetDownloadOptions options = {}, std::filesystem::path state_root = {});
   ~DatasetDownload();
   DatasetDownload(const DatasetDownload&) = delete;
   DatasetDownload& operator=(const DatasetDownload&) = delete;

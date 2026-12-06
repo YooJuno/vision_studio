@@ -25,6 +25,8 @@ The model subprocess transport in src/model_process.hpp and src/model_process.cp
 
 These packages are installed in a separate Python environment. Their binaries may include additional components and notices. A redistributed runtime must retain the notices belonging to the exact packages shipped.
 
+Desktop releases include [Astral Python Build Standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261201), CPython 3.12.16, and the binary wheels pinned in [requirements-release.txt](requirements-release.txt). Python and wheel notices remain in the bundled runtime, including OpenCV headless third-party notices. Native dependency notices are copied into each archive. Windows includes the app-local Microsoft Visual C++ runtime files selected by CMake's [InstallRequiredSystemLibraries](https://cmake.org/cmake/help/latest/module/InstallRequiredSystemLibraries.html).
+
 ## Optional segmentation adapters
 
 PPHumanSeg uses the OpenCV Zoo float ONNX artifact from commit 48b10fa505aeb51fbd127fc60a5c660040e823b7. Its [model directory](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/human_segmentation_pphumanseg) explicitly licenses all files under Apache-2.0. The artifact is 6,163,938 bytes with SHA-256 552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24. It predicts person/background masks.

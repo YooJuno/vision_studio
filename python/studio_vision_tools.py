@@ -9,6 +9,7 @@ import math
 import time
 import cv2
 import numpy as np
+import studio_native_kernels as native
 
 
 def _gray(image):
@@ -113,6 +114,7 @@ class Tracker2D:
     def _info(self,state,**extra):
         return {"available":state!="suppressed","state":state,"method":self.method,
                 "association":"gated optimal assignment" if self.method=="kalman_iou" else "greedy IoU",
+                "association_backend":"cpp" if native.LIBRARY is not None else "python",
                 "motion_model":"constant-velocity Kalman" if self.method=="kalman_iou" else "last observed box",
                 "coordinate_units":"pixels","velocity_units":"pixels/second",
                 "pixel_frame":"image +x right, +y down","ego_motion_compensated":False,
@@ -158,22 +160,28 @@ class Tracker2D:
     def _predict(self,track,stamp):
         if self.method=="kalman_iou":
             dt=(stamp-track["state_ns"])/1e9
-            transition=np.eye(8);transition[:4,4:]=np.eye(4)*dt
-            process=np.zeros((8,8));eye=np.eye(4)*2500.
-            process[:4,:4]=eye*dt**4/4;process[:4,4:]=eye*dt**3/2
-            process[4:,:4]=eye*dt**3/2;process[4:,4:]=eye*dt**2
-            track["state"]=transition@track["state"]
-            track["covariance"]=transition@track["covariance"]@transition.T+process
+            if native.LIBRARY is not None:
+                native.kalman_predict(track["state"],track["covariance"],dt)
+            else:
+                transition=np.eye(8);transition[:4,4:]=np.eye(4)*dt
+                process=np.zeros((8,8));eye=np.eye(4)*2500.
+                process[:4,:4]=eye*dt**4/4;process[:4,4:]=eye*dt**3/2
+                process[4:,:4]=eye*dt**3/2;process[4:,4:]=eye*dt**2
+                track["state"]=transition@track["state"]
+                track["covariance"]=transition@track["covariance"]@transition.T+process
         track["state_ns"]=stamp;track["age_frames"]+=1
 
     def _correct(self,track,detection,stamp):
         observed=_measurement(detection["box"])
         if self.method=="kalman_iou":
-            covariance=track["covariance"];noise=np.eye(4)*4.
-            gain=np.linalg.solve(covariance[:4,:4]+noise,covariance[:4,:]).T
-            track["state"]+=gain@(observed-track["state"][:4])
-            residual=np.eye(8);residual[:,:4]-=gain
-            track["covariance"]=residual@covariance@residual.T+gain@noise@gain.T
+            if native.LIBRARY is not None:
+                native.kalman_correct(track["state"],track["covariance"],observed)
+            else:
+                covariance=track["covariance"];noise=np.eye(4)*4.
+                gain=np.linalg.solve(covariance[:4,:4]+noise,covariance[:4,:]).T
+                track["state"]+=gain@(observed-track["state"][:4])
+                residual=np.eye(8);residual[:,:4]-=gain
+                track["covariance"]=residual@covariance@residual.T+gain@noise@gain.T
         else:
             dt=(stamp-track["last_seen_ns"])/1e9
             track["state"][4:]=(observed-track["last_observed"])/dt
@@ -197,20 +205,8 @@ class Tracker2D:
         self.tracks={key:track for key,track in self.tracks.items() if stamp-track["last_seen_ns"]<=self.max_missing_ns}
         for track in self.tracks.values():self._predict(track,stamp)
         self.tracks={key:track for key,track in self.tracks.items() if np.isfinite(track["state"]).all() and np.all(track["state"][2:4]>0)}
-        keys=list(self.tracks);cost=np.full((len(keys),len(parsed)),np.inf)
-        for row,key in enumerate(keys):
-            track=self.tracks[key];expected=_box(track["state"])
-            for column,detection in enumerate(parsed):
-                if detection["class_name"]!=track["class_name"]:continue
-                overlap=_iou(expected,detection["box"])
-                if overlap>=self.iou_threshold:cost[row,column]=1-overlap
-        if self.method=="kalman_iou":
-            matches=_optimal_assignment(cost)
-        else:
-            matches=[];used_rows=set();used_columns=set()
-            for row,column in sorted(zip(*np.where(np.isfinite(cost))),key=lambda pair:cost[pair]):
-                if row not in used_rows and column not in used_columns:
-                    matches.append((int(row),int(column)));used_rows.add(row);used_columns.add(column)
+        keys=list(self.tracks)
+        matches=self._associate(keys,parsed)
         matched_tracks={row for row,_ in matches};matched_detections={column for _,column in matches}
         for row,column in matches:self._correct(self.tracks[keys[row]],parsed[column],stamp)
         for row,key in enumerate(keys):
@@ -246,6 +242,27 @@ class Tracker2D:
             processing_ms=(time.perf_counter()-started)*1000)
         self.reset_reason=""
         return result,info
+
+    def _associate(self,keys,parsed):
+        if native.LIBRARY is not None:
+            tracks=[(_box(self.tracks[key]["state"]),self.tracks[key]["class_name"]) for key in keys]
+            detections=[(detection["box"],detection["class_name"]) for detection in parsed]
+            return native.match_2d(tracks,detections,self.iou_threshold,self.method=="kalman_iou")
+        cost=np.full((len(keys),len(parsed)),np.inf)
+        for row,key in enumerate(keys):
+            track=self.tracks[key];expected=_box(track["state"])
+            for column,detection in enumerate(parsed):
+                if detection["class_name"]!=track["class_name"]:continue
+                overlap=_iou(expected,detection["box"])
+                if overlap>=self.iou_threshold:cost[row,column]=1-overlap
+        if self.method=="kalman_iou":
+            matches=_optimal_assignment(cost)
+        else:
+            matches=[];used_rows=set();used_columns=set()
+            for row,column in sorted(zip(*np.where(np.isfinite(cost))),key=lambda pair:cost[pair]):
+                if row not in used_rows and column not in used_columns:
+                    matches.append((int(row),int(column)));used_rows.add(row);used_columns.add(column)
+        return matches
 
 
 def dense_flow(previous,current,method="farneback",*,visualization_max_px=20.):

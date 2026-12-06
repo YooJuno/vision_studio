@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import yaml
+import studio_native_kernels as native
 
 
 def metric_frame(units, gravity_aligned, frame_id):
@@ -123,16 +124,20 @@ def build_occupancy(scans, *, resolution_m=.1, floor_z_m=None, min_obstacle_heig
     if len(ends) > max_rays:
         selected = np.linspace(0, len(ends) - 1, max_rays, dtype=int)
         starts, ends = starts[selected], ends[selected]
-    for (x0, y0), (x1, y1) in zip(starts, ends):
-        for x, y in _ray_cells(int(x0), int(y0), int(x1), int(y1)):
-            if data[y, x] == 100:
-                break
-            data[y, x] = 0
+    if native.LIBRARY is not None:
+        native.carve_rays(data, starts, ends)
+    else:
+        for (x0, y0), (x1, y1) in zip(starts, ends):
+            for x, y in _ray_cells(int(x0), int(y0), int(x1), int(y1)):
+                if data[y, x] == 100:
+                    break
+                data[y, x] = 0
     return {"available": True, "units": "meters", "frame_id": frame_id, "gravity_aligned": True,
             "width": width, "height": height, "resolution_m": float(resolution_m),
             "origin": [float(lower[0]), float(lower[1]), 0.], "origin_yaw_rad": 0.,
             "data": data.ravel().astype(int).tolist(), "layout": "x-fastest, bottom row first (+Y)",
             "unknown": -1, "free": 0, "occupied": 100, "ray_count": len(ends),
+            "ray_backend": "cpp" if native.LIBRARY is not None else "python",
             "floor_z_m": float(floor_z_m), "min_obstacle_height_m": min_obstacle_height_m,
             "max_obstacle_height_m": max_obstacle_height_m,
             "method": "height-filtered measured-depth rays; occupied dominates; no probabilistic/dynamic clearing"}
@@ -204,11 +209,17 @@ def astar_path(grid, start_xy_m, goal_xy_m, *, inflation_radius_m=.2, allow_unkn
     width, height = grid["width"], grid["height"]
     result = {"success": False, "status": "no_path", "path": [], "frame_id": grid["frame_id"],
               "units": "meters", "unknown_blocked": not allow_unknown, "inflation_radius_m": inflation_radius_m,
-              "robot_commands": False, "expanded": 0}
+              "robot_commands": False, "expanded": 0, "search_backend": "cpp" if native.LIBRARY is not None else "python"}
     if any(not (0 <= x < width and 0 <= y < height) for x, y in (start, goal)):
         return {**result, "status": "outside_map"}
     if any(blocked[y, x] for x, y in (start, goal)):
         return {**result, "status": "blocked_endpoint"}
+    if native.LIBRARY is not None:
+        status, cells, expanded, distance = native.astar(blocked, start, goal, max_expansions)
+        if status == 1:
+            return {**result, "success": True, "status": "planned", "expanded": expanded,
+                    "length_m": distance * resolution, "path": (origin + (cells + .5) * resolution).tolist()}
+        return {**result, "expanded": expanded, "status": "budget_exceeded" if status == 2 else "no_path"}
     queue = [(math.dist(start, goal), 0., start)]
     cost, parent, closed = {start: 0.}, {}, set()
     while queue and len(closed) < max_expansions:

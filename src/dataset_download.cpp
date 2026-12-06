@@ -1,4 +1,5 @@
 #include "dataset_download.hpp"
+#include "studio_paths.hpp"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -348,7 +349,7 @@ void RemoveOwnedLock(const fs::path& cache, const Child& child) noexcept {
 
 struct DatasetDownload::Impl {
   struct Job { std::string id; fs::path cache; std::uint64_t budget; };
-  fs::path root, python;
+  fs::path root, python, state_root;
   DatasetDownloadOptions options;
   mutable std::mutex mutex;
   std::condition_variable condition;
@@ -357,12 +358,10 @@ struct DatasetDownload::Impl {
   bool stopping{}, cancel_requested{};
   std::thread thread;
 
-  Impl(fs::path app_root, fs::path interpreter, DatasetDownloadOptions settings)
-      : root(std::move(app_root)), python(std::move(interpreter)), options(settings) {
-    if (python.empty()) {
-      const auto* override_python = std::getenv("VISION_STUDIO_PYTHON");
-      python = override_python && *override_python ? fs::u8path(override_python) : fs::u8path(STUDIO_PYTHON);
-    }
+  Impl(fs::path app_root, fs::path interpreter, DatasetDownloadOptions settings, fs::path state_path)
+      : root(std::move(app_root)),
+        python(interpreter.empty() ? DefaultPython() : std::move(interpreter)),
+        state_root(state_path.empty() ? root : std::move(state_path)), options(settings) {
     if (options.cancellation_grace.count() < 0 || options.idle_timeout.count() <= 0 || options.total_timeout.count() <= 0)
       throw std::invalid_argument("Dataset download deadlines must be positive");
     thread = std::thread([this] { Loop(); });
@@ -409,13 +408,13 @@ struct DatasetDownload::Impl {
       if (Flags().second) { Finish("cancelled", "Cancelled before download started"); return; }
       fs::create_directories(job.cache);
       cache = fs::canonical(job.cache);
-      fs::create_directories(root / ".cache");
+      fs::create_directories(state_root / ".cache");
       static std::atomic<std::uint64_t> serial{0};
       cancellation = cache / (".download-cancel-" + std::to_string(Clock::now().time_since_epoch().count()) +
                                "-" + std::to_string(++serial));
-      child.Open(python, {"-u", root / "python" / "dataset_download.py", "--dataset", fs::u8path(job.id),
+      child.Open(python, {"-B", "-u", root / "python" / "dataset_download.py", "--dataset", fs::u8path(job.id),
                          "--cache", cache, "--max-bytes", std::to_string(job.budget), "--cancel-file", cancellation},
-                 root / ".cache" / "dataset-download.log");
+                 state_root / ".cache" / "dataset-download.log");
       const auto began = Clock::now();
       auto last_activity = began;
       std::optional<Clock::time_point> cancel_at, terminal_at;
@@ -515,8 +514,8 @@ struct DatasetDownload::Impl {
   }
 };
 
-DatasetDownload::DatasetDownload(fs::path root, fs::path python, DatasetDownloadOptions options)
-    : impl_(std::make_unique<Impl>(std::move(root), std::move(python), options)) {}
+DatasetDownload::DatasetDownload(fs::path root, fs::path python, DatasetDownloadOptions options, fs::path state_root)
+    : impl_(std::make_unique<Impl>(std::move(root), std::move(python), options, std::move(state_root))) {}
 DatasetDownload::~DatasetDownload() = default;
 bool DatasetDownload::Start(const std::string& id, const fs::path& cache, std::uint64_t budget) {
   std::lock_guard<std::mutex> lock(impl_->mutex);

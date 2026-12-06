@@ -9,6 +9,7 @@ import time
 import urllib.request
 import cv2
 import numpy as np
+from studio_paths import STATE_ROOT
 
 try:
     import certifi
@@ -21,7 +22,7 @@ MODEL_BYTES=6163938
 MODEL_URL=("https://media.githubusercontent.com/media/opencv/opencv_zoo/"
            "48b10fa505aeb51fbd127fc60a5c660040e823b7/models/human_segmentation_pphumanseg/"
            "human_segmentation_pphumanseg_2023mar.onnx")
-MODEL_PATH=Path(__file__).resolve().parents[1]/".cache"/"models"/"human_segmentation_pphumanseg_2023mar.onnx"
+MODEL_PATH=STATE_ROOT/".cache"/"models"/"human_segmentation_pphumanseg_2023mar.onnx"
 MODEL_SPECS={
     "pphumanseg":{"filename":MODEL_PATH.name,"url":MODEL_URL,"bytes":MODEL_BYTES,"sha256":MODEL_SHA256},
     "deeplabv3_mobilenet":{

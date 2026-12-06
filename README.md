@@ -4,6 +4,10 @@
 
 카메라 중심의 자율주행 인지·위치 추정 실험을 위한 초기 데스크톱 프로젝트다. Windows, macOS, Ubuntu를 대상으로 C++17·OpenGL·Dear ImGui 화면과 별도 Python 처리 프로세스를 사용한다. 그래픽 자원과 그리기는 렌더러 계층에 두고, 데이터와 알고리즘 결과는 그래픽 API와 독립적으로 관리한다.
 
+[데스크톱 다운로드](https://github.com/YooJuno/vision_studio/releases) · [설치와 자동 릴리즈 안내](docs/releases.md)
+
+2D 추적의 IoU 연관·칼만 계산과 격자 지도 ray 갱신·A*는 C++ 계산 모듈에서 실행한다. 기존 모델과 데이터셋 worker는 배포판의 기본 Python 런타임을 사용한다.
+
 ![합성 카메라 영상과 정답 3D 박스를 같은 프레임에서 확인하는 Vision Studio 실행 화면](docs/images/vision-studio.png)
 
 위 화면은 macOS에서 실행한 개발 빌드다. 영상·박스는 생성한 합성 정답이며, 학습 기반 3D 검출이나 SLAM 지도 복원 결과가 아니다.

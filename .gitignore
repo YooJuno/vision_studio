@@ -9,3 +9,5 @@ __pycache__/
 /imgui.ini
 /worker.log
 /.ci-vcpkg/
+/.release-*/
+/dist/

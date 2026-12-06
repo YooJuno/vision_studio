@@ -5,8 +5,9 @@ import time
 import cv2
 import numpy as np
 import yaml
+from studio_paths import RESOURCE_ROOT, STATE_ROOT
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=RESOURCE_ROOT
 
 
 class Workbench:
@@ -49,7 +50,7 @@ class Workbench:
         return cv2.resize(image,None,fx=scale,fy=scale,interpolation=cv2.INTER_NEAREST)
 
     def export_dir(self,request,kind):
-        base=Path(request.get("output_dir") or ROOT/".cache/exports").expanduser()
+        base=Path(request.get("output_dir") or STATE_ROOT/".cache/exports").expanduser()
         return base/(kind+"-"+str(time.time_ns()))
 
     def handle(self,r):
@@ -108,7 +109,7 @@ class Workbench:
             self.grid=build_occupancy(scans,resolution_m=.1,floor_z_m=0.,gravity_aligned=True,frame_id="synthetic_map")
             self.route=None
             self.state={"kind":"occupancy_grid","report":{"source":"synthetic measured-ray fixture","units":"meters","gravity_aligned":True,
-                "unknown_free_occupied":"-1 / 0 / 100","robot_commands":False},"primitives":{"units":"meters","frame_id":"synthetic_map",
+                "unknown_free_occupied":"-1 / 0 / 100","ray_backend":self.grid["ray_backend"],"robot_commands":False},"primitives":{"units":"meters","frame_id":"synthetic_map",
                 "boxes":[],"lines":[],"points":[{"position":p.tolist(),"color_rgb":[80,160,220]} for p in np.r_[wall,block]]}}
             image=self.grid_image()
         elif action=="grid_open":

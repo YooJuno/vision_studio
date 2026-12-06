@@ -16,11 +16,12 @@ import time
 import urllib.request
 import cv2
 import numpy as np
+from studio_paths import STATE_ROOT
 
 ZOO_REVISION="48b10fa505aeb51fbd127fc60a5c660040e823b7"
 HF_REVISION="d3b7801ed329668d5bff04cd33365fa37f538c3b"
 HF_REPO="nvidia/segformer-b0-finetuned-cityscapes-768-768"
-CACHE_ROOT=Path(__file__).resolve().parents[1]/".cache"/"models"
+CACHE_ROOT=STATE_ROOT/".cache"/"models"
 COCO_CLASSES=("person","bicycle","car","motorcycle","airplane","bus","train","truck","boat",
     "traffic light","fire hydrant","stop sign","parking meter","bench","bird","cat","dog","horse",
     "sheep","cow","elephant","bear","zebra","giraffe","backpack","umbrella","handbag","tie","suitcase",

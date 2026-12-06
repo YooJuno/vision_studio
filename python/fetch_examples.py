@@ -29,12 +29,13 @@ import zipfile
 import zlib
 
 import certifi
+from studio_paths import RESOURCE_ROOT, STATE_ROOT
 
 if __name__=="__main__":
     sys.modules.setdefault("fetch_examples",sys.modules[__name__])
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CACHE = PROJECT_ROOT / ".cache" / "examples"
+PROJECT_ROOT = RESOURCE_ROOT
+DEFAULT_CACHE = STATE_ROOT / ".cache" / "examples"
 DEFAULT_LIMIT = 160_000_000
 MAX_LIMIT = 250_000_000
 MAX_MEMBER = 32_000_000

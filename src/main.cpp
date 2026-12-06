@@ -36,6 +36,33 @@ std::vector<Json> Datasets(const std::filesystem::path&root) {
   }
   return result;
 }
+void CheckRuntime(const StudioPaths& paths) {
+  if (Datasets(paths.resources).empty()) throw std::runtime_error("The dataset catalog is missing");
+  Backend backend(paths.resources, paths.python, paths.state);
+  backend.Open("");
+  backend.Models();
+  backend.Workbench({{"action", "scene_open"}, {"path", (paths.resources / "config" / "demo_scene.json").u8string()}});
+  backend.Workbench({{"action", "grid_demo"}});
+  backend.Workbench({{"action", "plan"}, {"start", {1, 0}}, {"goal", {8, -2}}});
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (std::chrono::steady_clock::now() < deadline) {
+    const auto state = backend.Get();
+    if (!state->error.empty()) throw std::runtime_error(state->error);
+    if (state->pixels && !state->models.empty() && state->workspace_revision == 3) {
+      const auto& report = state->workspace->at("report");
+      const auto& route = report.at("path_preview");
+      if (!route.value("success", false) || route.value("search_backend", "") != "cpp" ||
+          report.value("ray_backend", "") != "cpp") {
+        throw std::runtime_error("The native path planner returned an invalid result");
+      }
+      std::cout << "Vision Studio " << STUDIO_VERSION << " "
+                << (paths.packaged ? "packaged" : "source") << " runtime OK\n";
+      return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  throw std::runtime_error("Timed out while checking the Python runtime");
+}
 void Text(const std::string&s){ImGui::TextUnformatted(s.c_str());}
 void Muted(const std::string&s){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",s.c_str());ImGui::PopTextWrapPos();}
 std::string Field(const Json&j,const char*key,const std::string&fallback="") {
@@ -787,10 +814,12 @@ int main(int argc,char**argv) {
 #endif
     std::string input,scenario="drive",auto_vo,screenshot,initial_view="rgb",initial_model="annotation",dataset_cache_arg,download_dataset,scene_input,rgbd_input,tracker_method="off";
     int quit_after=0,start_frame=0,run_frames=100,preview_width=960,download_limit_mb=0,map_frames=4,localize_index=-1;
-    bool odometry=false,library=false,dataset_library=false,model_library=false,surround=false,explicit_demo=false,workbench=false,nav_demo=false;
+    bool odometry=false,library=false,dataset_library=false,model_library=false,surround=false,explicit_demo=false,workbench=false,nav_demo=false,runtime_check=false;
     for(int i=1;i<argc;++i) {
       std::string a=argv[i];auto value=[&]{if(i+1>=argc)throw std::runtime_error("Missing argument after "+a);return std::string(argv[++i]);};
-      if(a=="--help"){std::cout<<"vision_studio [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view workbench|surround|odometry|motion|quality|stereo|segmentation|detection|rgb|library|datasets|models] [--preview-width 320..1920] [--model MODEL_ID] [--tracker2d off|iou|kalman_iou] [--scene PATH] [--map-rgbd PATH --map-frames N --localize-frame N] [--nav-demo] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1..250] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
+      if(a=="--help"){std::cout<<"vision_studio [--version] [--runtime-check] [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view workbench|surround|odometry|motion|quality|stereo|segmentation|detection|rgb|library|datasets|models] [--preview-width 320..1920] [--model MODEL_ID] [--tracker2d off|iou|kalman_iou] [--scene PATH] [--map-rgbd PATH --map-frames N --localize-frame N] [--nav-demo] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1..250] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
+      if(a=="--version"){std::cout<<"Vision Studio " STUDIO_VERSION "\n";return 0;}
+      if(a=="--runtime-check"){runtime_check=true;continue;}
       if(a=="--input")input=value();else if(a=="--scenario")scenario=value();else if(a=="--frame")start_frame=std::stoi(value());
       else if(a=="--auto-vo")auto_vo=value();else if(a=="--frames")run_frames=std::max(2,std::stoi(value()));
       else if(a=="--view"){auto v=value();odometry=v=="odometry";library=v=="library";dataset_library=v=="datasets";model_library=v=="models";surround=v=="surround";workbench=v=="workbench";initial_view=surround?"surround":v=="segmentation"||v=="detection"||v=="motion"||v=="quality"||v=="stereo"?v:"rgb";}
@@ -806,6 +835,12 @@ int main(int argc,char**argv) {
       else if(a=="--screenshot")screenshot=value();else if(a=="--quit-after")quit_after=std::stoi(value());
       else if(a=="--demo")explicit_demo=true;
       else throw std::runtime_error("Unknown argument: "+a);
+    }
+    const auto paths = StudioPaths::Resolve();
+    paths.ShareStateWithWorkers();
+    if (runtime_check) {
+      CheckRuntime(paths);
+      return 0;
     }
     workbench=workbench||nav_demo||!scene_input.empty()||!rgbd_input.empty();
     if(workbench&&input.empty())explicit_demo=true;
@@ -834,7 +869,10 @@ int main(int argc,char**argv) {
       if(std::filesystem::exists(font)){io.Fonts->AddFontFromFileTTF(font,16.f,nullptr,text_ranges);break;}
     }
     Theme();ImGui_ImplGlfw_InitForOpenGL(window,true);ImGui_ImplOpenGL3_Init("#version 150");
-    const auto root=std::filesystem::u8path(STUDIO_SOURCE_DIR);StudioSettings settings(root);
+    const auto& root = paths.resources;
+    StudioSettings settings(paths.state);
+    const auto imgui_settings = (paths.state / ".cache" / "imgui.ini").u8string();
+    if (paths.packaged) io.IniFilename = imgui_settings.c_str();
     if(!dataset_cache_arg.empty()) {
       settings.dataset_cache=std::filesystem::absolute(std::filesystem::u8path(dataset_cache_arg)).lexically_normal();
       std::filesystem::create_directories(settings.dataset_cache);settings.Save();
@@ -842,7 +880,8 @@ int main(int argc,char**argv) {
     if(download_limit_mb){settings.download_max_bytes=std::uint64_t(download_limit_mb)*1'000'000;settings.Save();}
     if(input.empty()&&!explicit_demo&&download_dataset.empty()&&!settings.last_dataset.empty()&&
       std::filesystem::exists(std::filesystem::u8path(settings.last_dataset)))input=settings.last_dataset;
-    Backend backend(root);backend.Open(input,scenario);DatasetDownload downloader(root);
+    Backend backend(root,paths.python,paths.state);backend.Open(input,scenario);
+    DatasetDownload downloader(root,paths.python,{},paths.state);
     glfwSetWindowUserPointer(window,&backend);
     glfwSetDropCallback(window,[](GLFWwindow*w,int count,const char**paths){if(count>0)static_cast<Backend*>(glfwGetWindowUserPointer(w))->Open(paths[0]);});
     auto catalog=Catalog(root);auto datasets=Datasets(root);Ui u;u.page=workbench?7:surround?6:model_library?5:dataset_library?4:library?2:odometry?1:0;u.preview_width=preview_width;

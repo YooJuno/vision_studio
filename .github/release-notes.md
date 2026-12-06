@@ -1,0 +1,12 @@
+Vision Studio is a native desktop app for camera perception, visual odometry, mapping and navigation experiments.
+
+| System | Download |
+| --- | --- |
+| macOS 15+ · Apple Silicon | `macos-arm64.zip` |
+| macOS 15+ · Intel | `macos-x64.zip` |
+| Ubuntu 24.04 · x64 | `ubuntu24.04-x64.tar.gz` |
+| Windows · x64 | `windows-x64.zip` |
+
+Extract the complete archive. Open `Vision Studio.app` on macOS, `vision_studio.exe` on Windows or `./vision_studio` in your Ubuntu graphical session. The core runtime is included. For the platform requirements and first launch, see the [release guide](https://github.com/YooJuno/vision_studio/blob/main/docs/releases.md).
+
+Compare your archive with `SHA256SUMS.txt`. The current builds use an ad hoc macOS signature and ship without Apple notarization or Windows Authenticode signing.

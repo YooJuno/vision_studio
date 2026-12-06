@@ -8,6 +8,7 @@ import re
 import zipfile
 import cv2
 import numpy as np
+from studio_paths import STATE_ROOT
 
 
 def _sample_root(item,cache):
@@ -19,7 +20,7 @@ def _sample_root(item,cache):
 
 def fetch_kitti_stereo(item,cache,budget):
     from fetch_examples import (HTTPRange,kitti_member,write_file,json_file,verified_existing,
-        mark_incomplete,DownloadError,parse_calibration,kitti_timestamp_ns,decoded_image,PROJECT_ROOT)
+        mark_incomplete,DownloadError,parse_calibration,kitti_timestamp_ns,decoded_image)
     cache=Path(cache);root=_sample_root(item,cache)
     if verified_existing(root,budget):return {"dataset":item["id"],"path":str(root),"cached":True}
     mark_incomplete(item,root);settings=item["source"]
@@ -36,7 +37,7 @@ def fetch_kitti_stereo(item,cache,budget):
     remote=HTTPRange(settings["archive_url"],budget)
     if remote.size!=settings.get("archive_bytes",remote.size) or remote.etag!=settings.get("archive_etag",remote.etag):
         raise DownloadError("KITTI archive identity differs from the pinned source")
-    donors=[cache/"kitti_raw_0005_120",PROJECT_ROOT/".cache/examples/kitti_raw_0005_120",cache/"kitti_raw_0005"]
+    donors=[cache/"kitti_raw_0005_120",STATE_ROOT/".cache/examples/kitti_raw_0005_120",cache/"kitti_raw_0005"]
     def donor(name):return next((folder/name for folder in donors if (folder/name).is_file()),None)
     files=[]
     with zipfile.ZipFile(remote) as archive:
@@ -118,12 +119,12 @@ def fetch_kitti_stereo(item,cache,budget):
 
 def fetch_redwood_rgbd(item,cache,budget):
     from fetch_examples import (HTTPRange,write_file,json_file,verified_existing,mark_incomplete,
-        DownloadError,decoded_image,safe_path,PROJECT_ROOT,MAX_MEMBER)
+        DownloadError,decoded_image,safe_path,MAX_MEMBER)
     cache=Path(cache);root=_sample_root(item,cache)
     if verified_existing(root,budget):return {"dataset":item["id"],"path":str(root),"cached":True}
     mark_incomplete(item,root);settings=item["source"]
     filename="SampleRedwoodRGBDImages.zip"
-    candidates=[cache.parent/filename,PROJECT_ROOT/".cache"/filename]
+    candidates=[cache.parent/filename,STATE_ROOT/".cache"/filename]
     archive_path=next((path for path in candidates if path.is_file()),candidates[0])
     expected_size=settings["archive_bytes"];expected_hash=settings["archive_sha256"]
     if not isinstance(expected_size,int) or not 0<expected_size<=MAX_MEMBER:raise DownloadError("Redwood ZIP size exceeds bounded standalone limit")

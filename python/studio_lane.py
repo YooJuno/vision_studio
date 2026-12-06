@@ -22,11 +22,12 @@ import types
 
 import cv2
 import numpy as np
+from studio_paths import STATE_ROOT
 
 MODEL_ID = "twinlitenet"
 REVISION = "524141821c373c886443cf4254e3e87787c2c55e"
 UPSTREAM = f"https://github.com/chequanghuy/TwinLiteNet/tree/{REVISION}"
-MODEL_DIRECTORY = Path(__file__).resolve().parents[1] / ".cache" / "models" / MODEL_ID
+MODEL_DIRECTORY = STATE_ROOT / ".cache" / "models" / MODEL_ID
 MODEL_SPEC = {
     "name": "TwinLiteNet / BDD100K drivable + lane",
     "task": "segmentation",

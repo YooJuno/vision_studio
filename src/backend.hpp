@@ -1,6 +1,7 @@
 #pragma once
 #include "model_process.hpp"
 #include "scene.hpp"
+#include "studio_paths.hpp"
 #include <nlohmann/json.hpp>
 #include <atomic>
 #include <condition_variable>
@@ -51,7 +52,7 @@ class Backend {
   std::atomic<bool> cancel_{false};
   std::atomic<bool> stopping_{false};
   std::atomic<std::uint64_t> generation_{0},ticket_{0};
-  std::filesystem::path root_;
+  std::filesystem::path root_, python_, state_;
 
   template<class F>void Publish(F f) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -66,9 +67,7 @@ class Backend {
     condition_.notify_one();
   }
   void StartProcess() {
-    const char*override_python=std::getenv("VISION_STUDIO_PYTHON");
-    process_.Open(override_python?override_python:STUDIO_PYTHON,
-                  {root_/"python"/"studio_worker.py"},root_/".cache"/"worker.log");
+    process_.Open(python_, {"-B", root_/"python"/"studio_worker.py"}, state_/".cache"/"worker.log");
   }
   Reply Exchange(const Json&request) {
     const auto started=std::chrono::steady_clock::now();
@@ -140,8 +139,11 @@ class Backend {
     }
   }
 public:
-  explicit Backend(std::filesystem::path root):root_(std::move(root)) {
-    std::filesystem::create_directories(root_/".cache");
+  explicit Backend(std::filesystem::path root, std::filesystem::path python = {},
+                   std::filesystem::path state = {})
+    : root_(std::move(root)), python_(python.empty() ? DefaultPython() : std::move(python)),
+      state_(state.empty() ? root_ : std::move(state)) {
+    std::filesystem::create_directories(state_/".cache");
     StartProcess();
     thread_=std::thread([this]{Loop();});
   }
@@ -256,8 +258,8 @@ public:
         return;
       }
       const auto stamp=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-      const auto path=root_/"runs"/(algorithm+"-"+std::to_string(stamp));
-      const auto result=Rpc({{"op","vo_finish"},{"path",path.string()}});
+      const auto path=state_/"runs"/(algorithm+"-"+std::to_string(stamp));
+      const auto result=Rpc({{"op","vo_finish"},{"path",path.u8string()}});
       runs=std::make_shared<std::vector<RunView>>(*Get()->runs);auto&run=runs->at(slot);
       run.positions=std::make_shared<std::vector<Vec3>>(positions);run.complete=!cancel_;run.path=result.meta.value("run_path","");
       run.accepted=accepted;run.lost=lost;run.mean_ms=milliseconds/std::max<std::size_t>(1,positions.size());
