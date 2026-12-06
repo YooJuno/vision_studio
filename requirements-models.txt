@@ -2,5 +2,5 @@
 # The default OpenCV/NumPy application does not import these at startup.
 torch>=2.6,<3
 torchvision>=0.21,<1
-transformers>=4.46,<5
+transformers>=4.57.6,<5
 safetensors>=0.4.5,<1

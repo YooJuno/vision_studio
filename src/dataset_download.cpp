@@ -378,6 +378,10 @@ struct DatasetDownload::Impl {
           throw std::runtime_error("Dataset download worker timed out without completing");
         if (terminal_at && now - *terminal_at > std::chrono::seconds(5))
           throw std::runtime_error("Dataset worker did not exit after its terminal event");
+        // Observe exit before reading as well: a timed empty read may race a
+        // child writing its final event and exiting (notably on Windows).
+        // Only an empty read made after observed exit proves a drained pipe.
+        const bool exited_before_read = child.Exited();
         const auto data = child.Read(eof);
         if (!data.empty()) {
           last_activity = Clock::now(); buffer += data;
@@ -387,13 +391,14 @@ struct DatasetDownload::Impl {
           }
           if (buffer.size() > MaxEventBytes) throw std::runtime_error("Dataset progress event is too large");
         }
-        const bool exited = child.Exited();
+        const bool exited = exited_before_read || child.Exited();
         if (!exited) {
           if (eof) std::this_thread::sleep_for(Milliseconds(50));
           continue;
         }
-        // Child exit plus an empty read also proves the pipe is drained. Do
-        // not wait for EOF if an unrelated process inherited a writer handle.
+        if (!exited_before_read && !eof) continue;
+        // Do not wait for EOF if an unrelated process inherited a writer
+        // handle, but drain every byte buffered before the observed exit.
         if (!eof && !data.empty()) continue;
         if (!buffer.empty()) event(buffer);
         if (cancel || terminal == "cancelled") finish("cancelled", terminal_message.empty() ? "Download cancelled" : terminal_message);
