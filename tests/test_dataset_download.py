@@ -7,14 +7,15 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"python"))
-from fetch_examples import (Budget, DownloadError, HTTPRange, cache_lock, color_mask_to_ids,
+from fetch_examples import (Budget, DownloadCancelled, DownloadError, HTTPRange, cache_lock, color_mask_to_ids,
     extract_zip, parse_legend, partial_tum_rgb, safe_path, timestamp_ns,
-    verified_existing, write_file)
+    verified_existing, write_file,fetch_dataset,kitti_timestamp_ns,reuse_zip_member)
 
 
 class Response(io.BytesIO):
@@ -83,19 +84,41 @@ class DatasetDownloadTests(unittest.TestCase):
         self.assertEqual(remote.at(2, 3), b"234")
         self.assertEqual(self.budget.data["body_bytes"], 4)
 
-    def test_budget_persists_and_rejects_before_network(self):
+    def test_new_operation_has_fresh_cap_and_preserves_transfer_audit(self):
         server = RangeServer(b"0123456789")
         remote = self.remote(server)
         self.assertEqual(remote.at(0, 4), b"0123")
         resumed = Budget(self.root/"ledger.json", 5)
-        self.assertEqual(resumed.remaining, 0)
-        with self.assertRaisesRegex(DownloadError, "budget"):
-            resumed.check(1)
+        self.assertEqual(resumed.remaining, 5)
+        self.assertEqual(resumed.data["body_bytes"],5)
         remote.budget = resumed
+        self.assertEqual(remote.at(4,5),b"45678")
+        self.assertEqual(resumed.bytes_done,5)
+        self.assertEqual(resumed.data["body_bytes"],10)
         calls = len(server.responses)
         with self.assertRaises(DownloadError):
             remote.at(4, 1)
         self.assertEqual(len(server.responses), calls)
+
+    def test_progress_cancellation_counts_received_chunk_and_releases_lock(self):
+        events=[]
+        state={"cancel":False}
+        def progress(event):
+            events.append(event)
+            if event["bytes_done"]>1000:
+                state["cancel"]=True
+        budget=Budget(self.root/"ledger.json",1000000,dataset_id="test",
+            progress=progress,cancel=lambda:state["cancel"])
+        server=RangeServer(b"a"*500000)
+        remote=HTTPRange("https://official.example/large.zip",budget,opener=server)
+        with self.assertRaises(DownloadCancelled):
+            with cache_lock(self.root):
+                remote.at(0,500000)
+        self.assertFalse((self.root/"dataset-download.lock").exists())
+        self.assertEqual(budget.bytes_done,1+262144)
+        self.assertTrue(all(e["bytes_done"]+e["bytes_remaining"]==1000000 for e in events))
+        self.assertEqual(events[-1]["dataset_id"],"test")
+        self.assertEqual(events[-1]["budget_scope"],"operation")
 
     def test_truncated_range_counts_received_bytes(self):
         remote = self.remote(RangeServer(b"0123456789", "truncate"))
@@ -178,6 +201,95 @@ class DatasetDownloadTests(unittest.TestCase):
                     self.fail("Second downloader acquired an occupied cache")
         with cache_lock(self.root):
             self.assertTrue((self.root/"dataset-download.lock").exists())
+
+    def test_kitti_clock_preserves_nanos_without_timezone_conversion(self):
+        self.assertEqual(kitti_timestamp_ns("1970-01-01 00:00:00.000000001"),1)
+        a=kitti_timestamp_ns("2011-09-26 13:04:32.345808896")
+        b=kitti_timestamp_ns("2011-09-26 13:04:32.449188864")
+        self.assertEqual(b-a,103379968)
+        self.assertEqual(a%1000000000,345808896)
+        for bad in ("2011-09-26 25:00:00.0","2011-09-26 13:04:32.1234567891"):
+            with self.subTest(value=bad),self.assertRaises(DownloadError):
+                kitti_timestamp_ns(bad)
+
+    @staticmethod
+    def zip_bytes(files):
+        stream=io.BytesIO()
+        with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_STORED) as archive:
+            for name,data in files.items():
+                archive.writestr(name,data)
+        return stream.getvalue()
+
+    def test_zip_reuse_requires_size_crc_and_does_not_fetch_member(self):
+        payload=self.zip_bytes({"camera/frame.png":b"known complete payload"})
+        server=RangeServer(payload)
+        remote=self.remote(server)
+        with zipfile.ZipFile(remote) as archive:
+            info=archive.getinfo("camera/frame.png")
+            donor=self.root/"old.png"
+            donor.write_bytes(b"known complete payload")
+            requests=len(server.responses)
+            result=reuse_zip_member(remote,info,self.root/"new","image_2/frame.png",donor)
+            self.assertTrue(result["reused_local_file"])
+            self.assertEqual(len(server.responses),requests)
+            donor.write_bytes(b"same length corruption")
+            result=reuse_zip_member(remote,info,self.root/"other","image_2/frame.png",donor)
+            self.assertIsNone(result)
+
+    def test_cancelled_kitti_job_keeps_verified_frames_and_resumes(self):
+        import cv2
+        prefix="2011_09_26/drive/image_02/"
+        camera_files={}
+        rng=np.random.default_rng(4)
+        for index in range(3):
+            ok,data=cv2.imencode(".png",rng.integers(0,256,(48,64,3),dtype=np.uint8))
+            self.assertTrue(ok)
+            camera_files[prefix+f"data/{index:010d}.png"]=data.tobytes()
+        camera_files[prefix+"timestamps.txt"]=(
+            "2011-09-26 13:04:32.345808896\n"
+            "2011-09-26 13:04:32.449188864\n"
+            "2011-09-26 13:04:32.552435968\n").encode()
+        calibration_files={
+            "2011_09_26/calib_cam_to_cam.txt":b"P_rect_02:100 0 32 -10 0 101 24 0 0 0 1 0\nS_rect_02:64 48\n",
+            "2011_09_26/calib_velo_to_cam.txt":b"R:1 0 0 0 1 0 0 0 1\n",
+            "2011_09_26/calib_imu_to_velo.txt":b"R:1 0 0 0 1 0 0 0 1\n"}
+        servers={"https://official.example/camera.zip":RangeServer(self.zip_bytes(camera_files)),
+                 "https://official.example/calibration.zip":RangeServer(self.zip_bytes(calibration_files))}
+        item={"id":"kitti_fixture","name":"KITTI test","format":"kitti_raw",
+            "sampler":"kitti_raw","homepage":"https://official.example/",
+            "license":"test fixture","license_url":"https://official.example/license",
+            "source":{"archive_url":"https://official.example/camera.zip",
+                "archive_camera_root":prefix,"frame_count":3,
+                "calibration_archive_url":"https://official.example/calibration.zip",
+                "calibration_archive_root":"2011_09_26/"}}
+        state={"cancel":False}
+        def progress(event):
+            if event["phase"]=="downloading" and event["files_done"]==1:
+                state["cancel"]=True
+        def opener(request,**kwargs):
+            return servers[request.full_url](request)
+        with patch("fetch_examples.load_catalog",return_value={"datasets":[item]}),patch("urllib.request.urlopen",side_effect=opener):
+            with self.assertRaises(DownloadCancelled):
+                fetch_dataset("kitti_fixture",self.root,progress,lambda:state["cancel"],100000)
+            subset=self.root/"kitti_fixture"
+            self.assertFalse(json.loads((subset/"SOURCE.json").read_text())["complete"])
+            self.assertEqual(len(list((subset/"image_2").glob("*.png"))),1)
+            result=fetch_dataset("kitti_fixture",self.root,max_bytes=100000)
+            self.assertEqual(result["frames"],3)
+            self.assertGreaterEqual(result["reused_files"],5)
+            self.assertEqual(result["budget_scope"],"operation")
+            source=json.loads((subset/"SOURCE.json").read_text())
+            self.assertTrue(source["complete"])
+            self.assertTrue(source["consecutive_frames"])
+            self.assertEqual(source["camera_view"],"camera02")
+            stamps=[int(value) for value in (subset/"timestamps_ns.txt").read_text().splitlines()]
+            self.assertEqual(stamps[1]-stamps[0],103379968)
+            self.assertEqual(source["timestamps"]["relative_ns"],[0,103379968,206627072])
+            self.assertFalse(list(subset.rglob("*.part")))
+            # A completed-cache job is independent of earlier transfer totals.
+            cached=fetch_dataset("kitti_fixture",self.root,max_bytes=1)
+            self.assertTrue(cached["cached"])
+            self.assertEqual(cached["downloaded_bytes"],0)
 
 
 if __name__ == "__main__":

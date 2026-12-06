@@ -33,6 +33,16 @@ DeepLabV3 MobileNetV3 uses the [official torchvision model](https://docs.pytorch
 
 Optional PyTorch, torchvision and Pillow installations retain their own upstream notices. Downloaded model files remain outside the source repository.
 
+## Additional optional perception models
+
+YOLOX-s and NanoDet use the official OpenCV Zoo float ONNX artifacts at revision 48b10fa505aeb51fbd127fc60a5c660040e823b7. Their model directories license the files under Apache-2.0. Decoding follows the documented preprocessing, letterbox inversion, objectness/class scores or distribution distances, and classwise NMS. The registry records exact artifact bytes and SHA256 values.
+
+SegFormer B0 Cityscapes19 uses the official NVIDIA Hugging Face checkpoint, config and processor at revision d3b7801ed329668d5bff04cd33365fa37f538c3b. Its [NVIDIA SegFormer license](https://github.com/NVlabs/SegFormer/blob/master/LICENSE) limits use to non-commercial research and evaluation. It is not relicensed under the Studio MIT license. Transformers source and runtime dependencies retain their separate upstream notices.
+
+TwinLiteNet uses the [official upstream repository](https://github.com/chequanghuy/TwinLiteNet/tree/524141821c373c886443cf4254e3e87787c2c55e) under MIT. The checkpoint, architecture source and upstream LICENSE are downloaded only to the ignored model cache after size and SHA256 verification. The architecture's original copyright notice and LICENSE are retained there. BDD100K training-data conditions remain separate.
+
+See [model contracts and sources](docs/models.md), [model registry](python/studio_models.py) and [lane adapter](python/studio_lane.py) for exact artifacts and runtime behavior. No downloaded checkpoint or upstream architecture file is bundled into the Git source tree.
+
 ## Optional external engines
 
 The algorithm manifest names these connection targets. Their implementation code, weights and datasets are not bundled by naming them.

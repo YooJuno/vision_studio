@@ -86,3 +86,11 @@ worker의 `frame`·`vo_step` 요청은 `preview_width`(320–1920, 기본 960)�
 같은 프레임의 보기 옵션을 바꿀 때 한 장의 원본 영상과 최대 두 개의 분할 마스크를 재사용한다. `frame_cache_hit`, `segmentation_cache_hit`, `temporal_cache_hit`와 `cache_bytes`로 재사용을 확인한다. 같은 프레임을 다시 표시하는 요청은 추적의 hits·age나 이벤트 지속 시간을 새로 진행시키지 않는다. 새 프레임·새 입력·보정 변경·가중치 설치는 해당 캐시를 무효화한다. 캐시의 메모리는 영상 한 장과 마스크 두 장의 크기로 제한되며 녹화 길이에 비례해 늘어나지 않는다.
 
 분할 마스크를 재사용한 응답은 `segmentation.cache_hit:true`, `processing_ms:0`을 기록하고, 마스크를 처음 계산한 시간은 `original_processing_ms`에 보존한다. 화면 재검토 속도와 새 프레임의 모델 추론 속도를 구분한다.
+
+## 2D 딥러닝 예측
+
+worker의 `model_catalog`는 실행 어댑터가 있는 모델의 task·class scope·가중치 검증 상태·선택 의존성·원본 조건을 반환한다. `install_model`은 지정한 모델의 고정 artifact만 설치한다. `frame`과 `vo_step`의 `view`는 rgb, segmentation, detection이며 `model`로 실행 모델을 지정한다. 기존 `segmentation_model`도 호환한다.
+
+검출 결과 `detections_2d`는 `bbox_xyxy` 원본 픽셀, `image_size:[width,height]`, class ID·이름, confidence, `source:prediction`을 보존한다. 이 결과는 3D 박스나 metric 거리로 변환하지 않는다. `detection` metadata의 실제 available/cache_hit 상태와 `frame.view`를 함께 확인한다. 설치·실행 실패 때는 RGB fallback으로 표시한다. 새로운 프레임에서만 재추론하고 동일 프레임의 보기 변경은 detector cache를 재사용한다.
+
+Cityscapes trainId, CamVid ID, VOC21, TwinLiteNet의 두 binary head는 서로 다른 label 공간이다. 원본 이름·팔레트·class scope를 보존하며, 비교 평가는 명시적 class mapping을 먼저 요구한다. 모델별 입력과 원본 조건은 [모델 문서](models.md)에 기록한다.

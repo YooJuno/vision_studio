@@ -3,6 +3,7 @@
 // still runs through the real Engine and its binary IPC protocol.
 #include "backend.hpp"
 #include "dataset_catalog.hpp"
+#include "studio_settings.hpp"
 #include <algorithm>
 #include <chrono>
 #include <csignal>
@@ -172,10 +173,35 @@ void DatasetReadiness(const fs::path&root) {
   Require(!studio::LocalSampleReady(root,entry),"Missing sample files were marked available");
   {std::ofstream file(folder/"image.png");file<<"generated test fixture";}
   Require(studio::LocalSampleReady(root,entry),"Complete downloaded sample was hidden");
+  manifest({{"complete",true},{"files",Json::array({{{"path","image.png"},{"bytes",9999}}})}});
+  Require(!studio::LocalSampleReady(root,entry),"Truncated or size-mismatched sample was marked available");
   manifest({{"files",Json::array({{{"path","sample/image.png"}}})}});entry.erase("sampler");
   Require(studio::LocalSampleReady(root,entry),"Legacy complete sample was hidden");
   manifest({{"complete",true},{"files",Json::array({{{"path","../image.png"}}})}});
   Require(!studio::LocalSampleReady(root,entry),"Escaping sample manifest was accepted");
+}
+
+void DatasetSettings(const fs::path&root) {
+  studio::StudioSettings settings(root);
+  settings.dataset_cache=root/fs::u8path(u8"datasets space 한글");
+  settings.download_max_bytes=17'000'000;settings.open_after_download=false;
+  const auto first=(settings.dataset_cache/"first").u8string();
+  Json source={{"synthetic",false},{"input_path",first},{"dataset_format","test"},{"count",2}};
+  settings.Remember(source);
+  source["count"]=3;settings.Remember(source);
+  Require(settings.recent.size()==1&&settings.recent.at(0).is_object(),"Recent dataset was not stored as a single object");
+  Require(settings.recent.at(0).at("frames")==3,"Reopened dataset metadata was not updated");
+  source["input_path"]=(settings.dataset_cache/"second").u8string();settings.Remember(source);
+  studio::StudioSettings loaded(root);
+  Require(loaded.warning.empty(),"Saved settings did not load: "+loaded.warning);
+  Require(loaded.dataset_cache==settings.dataset_cache,"Unicode dataset storage path did not round-trip");
+  Require(loaded.download_max_bytes==17'000'000&&!loaded.open_after_download,"Download settings were not persisted");
+  Require(loaded.recent.size()==2&&loaded.recent.at(1).at("path")==first,"Recent datasets were duplicated or reordered");
+  const auto last=loaded.last_dataset;loaded.Remember({{"synthetic",true}});
+  Require(loaded.last_dataset==last,"Synthetic scenario replaced the remembered dataset");
+  {std::ofstream stream(loaded.file);stream<<"invalid JSON";}
+  studio::StudioSettings corrupt(root);
+  Require(!corrupt.warning.empty(),"Corrupt settings did not produce a recoverable warning");
 }
 
 void OrderedRunAndUnsampledEvents(Backend&backend) {
@@ -252,6 +278,7 @@ int main() {
     CancelBeforeFirstFrame(backend,workspace.root);
     ImportedUnitsAndKind(backend,workspace.root);
     DatasetReadiness(workspace.root);
+    DatasetSettings(workspace.root);
     std::cout<<"Native backend integration passed (IPC, tickets, generations, recovery, VO, cancellation, units).\n";
     return 0;
   } catch(const std::exception&error) {

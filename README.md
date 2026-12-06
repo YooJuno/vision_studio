@@ -16,11 +16,12 @@
 | 카메라·3D 확인 | 같은 프레임의 영상과 카메라 좌표계 3D 박스, 시점 회전과 탑뷰 |
 | 정답 라벨 | 합성 예제와 KITTI 3D 정답 박스 표시. 정답과 모델 예측을 구분 |
 | Visual odometry | ORB 또는 KLT 대응점 + essential matrix를 사용하는 두 가지 실행 가능한 기준선 |
-| 영상 분할 | 선택형 PPHumanSeg·DeepLabV3 MobileNetV3 CPU 추론, 합성·가져온 정답 마스크와 예측의 구분 |
+| 영상 분할 | PPHumanSeg·DeepLabV3·SegFormer Cityscapes19·TwinLiteNet 도로/차선 CPU 추론 |
+| 2D 객체 검출 | YOLOX-s·NanoDet COCO80 실제 예측, 클래스·confidence·원본 픽셀 박스 |
 | 객체 추적 | 제공된 3D 박스의 CV-greedy 연관과 생성한 ID. 원본 박스의 정답 ID를 추적 결과로 사용하지 않음 |
 | 궤적 | TUM 형식 불러오기·내보내기, 알고리즘별 궤적과 실행 기록 |
 | 실험 기록 | 입력, 보정·시간 정보, 프레임별 상태와 처리 시간, 거리 단위가 포함된 실행 manifest |
-| 데이터셋·성능 | 로컬 샘플을 여는 Datasets 탭, 단계별 시간·캐시·전송량, 재현 가능한 benchmark CLI |
+| 데이터셋·성능 | 앱 내 다운로드·진행률·취소·재개·저장 위치·최근 입력, 단계별 시간·전송량 |
 
 기본 합성 장면의 박스와 카메라 위치는 **생성한 정답 데이터**다. 학습 모델의 검출 결과나 SLAM이 복원한 지도처럼 표시하지 않는다. 실제 이미지의 3D 박스는 입력에 해당 정답 라벨이 있을 때만 나타난다.
 
@@ -42,21 +43,30 @@ ADAS 합성 예제는 일반 주행, 앞차 출발, 후방 접근 장면을 제�
 
 - **PPHumanSeg:** 사람과 배경을 나누는 2클래스 분할. 도로·차선·차량 의미 클래스를 제공하지 않는다.
 - **DeepLabV3 MobileNetV3:** 배경과 VOC 20종의 총 21클래스 분할. 이 체크포인트에는 도로·차선 클래스가 없다.
+- **SegFormer B0:** 도로·보도·차량·사람 등을 나누는 Cityscapes19 분할.
+- **TwinLiteNet:** 주행 가능 영역과 차선 분할.
+- **YOLOX-s·NanoDet:** COCO80의 2D 객체 검출. 픽셀 박스와 confidence를 출력한다.
 - **정답 마스크:** 합성 장면이나 입력에서 제공한 마스크다. 모델 예측으로 표시하지 않는다.
-- **기본 추적:** 제공된 정답 박스에서 자체 ID를 연관하는 초기 비교 도구다. 학습 기반 검출기가 없으며 자차 이동을 보상하지 않은 카메라 상대 속도다.
+- **기본 3D 추적:** 제공된 정답 박스에서 자체 ID를 연관하며 자차 이동을 보상하지 않은 카메라 상대 속도다. 2D 검출 결과와 자동으로 합쳐 거리·3D 객체를 만들지 않는다.
 
-선택형 분할 모델은 공식 원본 URL과 SHA-256으로 확인해 별도 캐시에 설치한다.
+앱의 **Models** 탭에서 여섯 모델의 가중치를 설치·확인하고 현재 입력에서 실행할 수 있다. 공식 원본 URL·revision·크기·SHA256을 확인해 별도 캐시에 설치한다. [모델별 클래스·런타임·원본 조건](docs/models.md)을 참고한다.
 
 ~~~sh
 .venv/bin/python python/setup_segmentation.py --model pphumanseg
 .venv/bin/python python/setup_segmentation.py --model deeplabv3_mobilenet
+.venv/bin/python python/setup_models.py --model segformer_b0_cityscapes
+.venv/bin/python python/setup_models.py --model twinlitenet
+.venv/bin/python python/setup_models.py --model yolox_s
+.venv/bin/python python/setup_models.py --model nanodet
 ~~~
 
-DeepLab은 추가 PyTorch·torchvision 환경이 필요하다. 현재 실행 검증 대상은 CPU이며 CUDA·MPS 실행을 검증한 것처럼 표시하지 않는다.
+PyTorch 계열은 추가 [선택 의존성](requirements-models.txt)이 필요하다. 현재 실행 검증 대상은 CPU다. SegFormer 체크포인트의 비상업 연구·평가 조건 등은 모델별로 표시한다.
 
 ## 논문과 알고리즘 예제
 
 [연구 카탈로그](docs/research-perception.md)는 2026-12-06에 공식 논문·작성자 코드·모델 카드를 확인한 예제를 모은다. 2D/3D 검출, BEV·occupancy, 차선·주행 가능 영역, 깊이, semantic·instance·panoptic·video 분할과 추적을 포함한다. 최신 연구와 재현 가능한 기준선을 함께 두며, 카탈로그에 등재된 것과 이 앱에서 설치·실행·평가한 상태를 구분한다.
+
+[주변 환경의 실시간 3D 장면 복원](docs/scene-reconstruction.md)은 StreamPETR·Sparse4D의 3D 검출/추적, MapTR의 지도, FlashOcc·GaussianWorld의 occupancy를 연결할 때 필요한 센서 보정·시간·좌표·렌더러 경계를 정리한다. 해당 엔진들은 현재 미연결이다.
 
 ## 빌드와 실행
 
@@ -93,10 +103,11 @@ Windows는 Visual Studio의 C++ 빌드 도구와 고정된 vcpkg baseline을 사
 
 자기 영상이나 이미지 폴더를 열 수 있다. KITTI 카메라 데이터에서는 이미지 폴더, 카메라 보정 파일, 대응하는 3D 라벨을 함께 사용한다. 데이터셋마다 이미지·라벨·보정 파일 구성이 다르므로 [입력과 좌표계](docs/data-contract.md)를 먼저 확인한다.
 
-`Datasets` 탭은 [데이터셋 카탈로그](config/datasets.json)의 로컬 샘플과 공식 출처를 보여 준다. CamVid의 도로 영상·정답 분할과 TUM의 RGB 샘플은 다음 명령으로 작은 크기만 받아 재현할 수 있다. 원본은 `.cache/examples`에 두며 저장소에 넣지 않는다.
+**Datasets → Download dataset**에서 KITTI 연속 120프레임, CamVid 분할 예제, TUM RGB 일부를 직접 받는다. 저장 위치와 작업별 한도(기본 160MB)를 설정하고, 진행률·취소·재개·검증 후 자동 열기를 사용한다. 로컬 폴더를 가져오거나 최근 입력을 다시 열 수 있으며 마지막 성공한 데이터셋을 다음 실행에 복원한다. 원본은 기본 `.cache/examples` 또는 선택한 저장 폴더에 두며 저장소에 넣지 않는다.
 
 ~~~sh
 python3 python/fetch_examples.py --list
+python3 python/fetch_examples.py --dataset kitti_raw_0005_120
 python3 python/fetch_examples.py --dataset camvid_samples
 python3 python/fetch_examples.py --dataset tum_fr1_xyz
 ~~~
@@ -126,6 +137,8 @@ ctest --test-dir build --output-on-failure
 - [LiDAR Studio와의 통합 경계](docs/integration.md)
 - [데이터·좌표계·궤적 계약](docs/data-contract.md)
 - [공식 데이터셋과 작은 샘플](docs/datasets.md)
+- [실행 가능한 모델과 설치](docs/models.md)
+- [실시간 3D 장면 복원 연구 경로](docs/scene-reconstruction.md)
 - [빌드와 실행](docs/building.md)
 - [성능 측정](docs/performance.md)
 

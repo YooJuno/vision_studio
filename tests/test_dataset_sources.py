@@ -9,9 +9,10 @@ import cv2
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"python"))
-from studio_core import FileSource,DemoSource,VisualOdometry,metadata,write_run
-from studio_datasets import CameraCalibration,timestamp_ns
+from studio_core import FileSource,DemoSource,VisualOdometry,metadata,write_run,read_tum
+from studio_datasets import CameraCalibration,timestamp_ns,calendar_timestamp_ns
 from studio_segmentation import colorize
+from studio_worker import Engine
 
 
 class Fixtures:
@@ -225,7 +226,172 @@ class DatasetSourceTests(unittest.TestCase):
             np.testing.assert_array_equal(overlay,expected)
 
 
+class KittiClockAndImportTests(unittest.TestCase):
+    @staticmethod
+    def raw_sample(root,exact_file=True):
+        (root/"image_2").mkdir()
+        stamps=[1317042272345808897,1317042272449188865,1317042272552435969]
+        originals=["2011-09-26 13:04:32.345808897","2011-09-26 13:04:32.449188865",
+                   "2011-09-26 13:04:32.552435969"]
+        stems=[f"{index:010d}" for index in range(3)]
+        for stem in stems:
+            cv2.imwrite(str(root/"image_2"/(stem+".png")),Fixtures.image())
+        (root/"calibration.json").write_text(json.dumps({"K":[[70,0,48],[0,71,32],[0,0,1]],
+            "width":96,"height":64,"model":"pinhole","D":[0,0,0,0]}))
+        relative=[stamp-stamps[0] for stamp in stamps]
+        (root/"times.txt").write_text("\n".join(f"{delta/1e9:.9f}" for delta in relative)+"\n")
+        timestamps={"selected_original":originals,"relative_ns":relative,
+                    "timestamp_basis":"KITTI recorded wall-clock, timezone unspecified"}
+        if exact_file:
+            (root/"timestamps_ns.txt").write_text("\n".join(map(str,stamps))+"\n")
+            timestamps["ns_file"]="timestamps_ns.txt"
+        manifest={"dataset_format":"kitti_raw","consecutive_frames":True,"vo_supported":True,
+                  "camera_view":"camera02","stems":stems,"timestamps":timestamps}
+        (root/"SOURCE.json").write_text(json.dumps(manifest))
+        return stamps,originals,manifest
+
+    def test_original_kitti_clock_reaches_vo_run_and_tum_without_float_rounding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); stamps,originals,_=self.raw_sample(root)
+            engine=Engine(); opened,_=engine.handle({"op":"open","path":str(root)})
+            source=engine.source
+            self.assertEqual(opened["source"]["input_path"],str(root.resolve()))
+            self.assertEqual(opened["source"]["timestamp_domain"],"recorded_calendar_timezone_unspecified")
+            self.assertEqual(opened["source"]["timestamp_original"],originals)
+            self.assertTrue(source.vo_supported)
+            self.assertTrue(opened["source"]["intrinsics_calibrated"])
+            self.assertEqual([source.timestamp_ns(i) for i in range(3)],stamps)
+            self.assertEqual(source.time(0),0.)
+            self.assertAlmostEqual(source.time(1),.103379968,places=12)
+            engine.handle({"op":"vo_start","algorithm":"orb_vo"})
+            for index in range(3):
+                response,pixels=engine.handle({"op":"vo_step","index":index,"image":False})
+                self.assertFalse(pixels)
+                self.assertEqual(response["timestamp_ns"],stamps[index])
+            destination=root/"run"
+            engine.handle({"op":"vo_finish","path":str(destination)})
+            run=json.loads((destination/"run.json").read_text())
+            self.assertEqual([frame["timestamp_ns"] for frame in run["frames"]],stamps)
+            self.assertEqual(run["source"]["timestamp_original"],originals)
+            self.assertEqual(run["source"]["input_path"],str(root.resolve()))
+            trajectory=(destination/"trajectory.tum").read_text().splitlines()
+            self.assertEqual(trajectory[1].split()[0],"1317042272.345808897")
+
+    def test_legacy_manifest_originals_and_single_image_selection_remain_exact(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); stamps,originals,_=self.raw_sample(root,exact_file=False)
+            source=FileSource(root)
+            self.assertEqual(source.timestamp_ns(2),stamps[2])
+            selected=root/"image_2"/"0000000001.png"
+            single=FileSource(selected)
+            self.assertEqual(single.timestamp_ns(0),stamps[1])
+            self.assertEqual(metadata(single)["timestamp_original"],[originals[1]])
+            self.assertEqual(metadata(single)["input_path"],str(selected.resolve()))
+            self.assertEqual(single.time(0),0.)
+
+    def test_shared_json_retains_projection_provenance_and_nominal_flag_without_mixing_frames(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);self.raw_sample(root)
+            config=root/"calibration.json";data=json.loads(config.read_text())
+            projection=np.c_[data["K"],[-20.,.2,.003]].tolist()
+            data.update({"P_rect_02":projection,"calibration_source":"source/calib_cam_to_cam.txt:P_rect_02",
+                         "intrinsics_calibrated":False,"calibration_kind":"explicit_nominal_test"})
+            config.write_text(json.dumps(data));source=FileSource(root)
+            calibration=source.frame_calibration()
+            np.testing.assert_array_equal(calibration["original_projection"],projection)
+            self.assertEqual(calibration["original_projection_key"],"P_rect_02")
+            self.assertEqual(calibration["calibration_reference"],data["calibration_source"])
+            self.assertFalse(metadata(source)["intrinsics_calibrated"])
+            # Image-camera points use K directly. P's camera0 translation is
+            # retained as source metadata, never added a second time to them.
+            np.testing.assert_array_equal(source.projection[:,3],[0,0,0])
+            old_k=source.k.copy()
+            data["P_rect_00"]=data.pop("P_rect_02")
+            config.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError,"selected image camera"):
+                source.set_calibration(config)
+            np.testing.assert_array_equal(source.k,old_k)
+
+    def test_inconsistent_or_partial_original_clock_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); stamps,_,manifest=self.raw_sample(root)
+            (root/"timestamps_ns.txt").write_text("\n".join(map(str,[stamps[0],stamps[1]+1,stamps[2]]))+"\n")
+            with self.assertRaisesRegex(ValueError,"differ from recorded"):
+                FileSource(root)
+            (root/"timestamps_ns.txt").write_text("\n".join(map(str,stamps))+"\n")
+            (root/"image_2"/"0000000001.png").unlink()
+            with self.assertRaisesRegex(ValueError,"incomplete.*stems"):
+                FileSource(root)
+
+    def test_direct_open_rejects_managed_incomplete_missing_and_truncated_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); _,_,manifest=self.raw_sample(root)
+            manifest["complete"]=False
+            (root/"SOURCE.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError,"download is incomplete"):
+                FileSource(root)
+            manifest["complete"]=True
+            manifest["files"]=[{"path":"missing.png","bytes":10}]
+            (root/"SOURCE.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError,"manifest file is missing"):
+                FileSource(root)
+            image=root/"image_2"/"0000000000.png"
+            manifest["files"]=[{"path":"image_2/0000000000.png","bytes":image.stat().st_size+1}]
+            (root/"SOURCE.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError,"file size differs"):
+                FileSource(root)
+
+    def test_partial_typed_formats_cannot_fall_back_to_guessed_temporal_camera(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); camera=root/"mav0"/"cam0"
+            (camera/"data").mkdir(parents=True)
+            cv2.imwrite(str(camera/"data"/"0.png"),Fixtures.image())
+            with self.assertRaisesRegex(ValueError,"Incomplete EuRoC"):
+                FileSource(root)
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); (root/"rgb").mkdir()
+            cv2.imwrite(str(root/"rgb"/"0.png"),Fixtures.image())
+            (root/"SOURCE.json").write_text(json.dumps({"dataset_format":"tum_rgbd"}))
+            with self.assertRaisesRegex(ValueError,"timestamp index is missing"):
+                FileSource(root)
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); (root/"image_2").mkdir()
+            cv2.imwrite(str(root/"image_2"/"0000000000.png"),Fixtures.image())
+            source=FileSource(root)
+            self.assertFalse(source.vo_supported)
+            self.assertIn("matching camera calibration",source.vo_unavailable_reason)
+            config=root/"explicit.json"
+            config.write_text(json.dumps({"K":[[70,0,48],[0,71,32],[0,0,1]],"width":96,"height":64,"D":[0,0,0,0]}))
+            source.set_calibration(config)
+            self.assertTrue(source.vo_supported)
+
+    def test_standard_calendar_file_and_filename_gaps_are_not_silently_time_rescaled(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); data=root/"image_02"/"data"; data.mkdir(parents=True)
+            for index in [1,3]:
+                cv2.imwrite(str(data/f"{index:010d}.png"),Fixtures.image())
+            originals=[f"2011-09-26 13:04:32.{index:09d}" for index in range(5)]
+            (root/"image_02"/"timestamps.txt").write_text("\n".join(originals)+"\n")
+            source=FileSource(root)
+            self.assertEqual(source.timestamp_ns(0),1317042272000000001)
+            self.assertEqual(source.timestamp_ns(1),1317042272000000003)
+            self.assertAlmostEqual(source.time(1),2e-9,places=18)
+            self.assertFalse(source.vo_supported)
+            self.assertFalse(metadata(source)["consecutive_frames"])
+        self.assertEqual(calendar_timestamp_ns("2011-09-26 13:04:32.345808897"),1317042272345808897)
+        with self.assertRaises(ValueError):
+            calendar_timestamp_ns("2011-09-26 13:04:32.345808897Z")
+
+
 class ExactClockAndFeatureCacheTests(unittest.TestCase):
+    def test_tum_import_exact_mode_keeps_adjacent_epoch_nanoseconds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"trajectory.tum"
+            path.write_text("1317042272.345808897 0 0 0 0 0 0 1\n1317042272.345808898 1 0 0 0 0 0 1\n")
+            rows=read_tum(path,exact_timestamps=True)
+            self.assertEqual([row[0] for row in rows],[1317042272345808897,1317042272345808898])
+            self.assertTrue(all(isinstance(row[0],int) for row in rows))
+
     def test_vo_and_tum_export_preserve_original_epoch_nanoseconds(self):
         source=DemoSource(); vo=VisualOdometry("orb_vo",source.k)
         image=np.zeros((48,64,3),np.uint8)

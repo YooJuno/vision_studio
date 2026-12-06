@@ -24,6 +24,7 @@ struct RunView {
 };
 struct Snapshot {
   Json source=Json::object(),frame=Json::object(),alignment=Json::object();
+  Json models=Json::array();
   Json event_log=Json::array();
   std::shared_ptr<const std::vector<std::uint8_t>> pixels;
   std::shared_ptr<const std::vector<RunView>> runs=std::make_shared<std::vector<RunView>>();
@@ -69,7 +70,8 @@ class Backend {
     const auto started=std::chrono::steady_clock::now();
     const auto wire=request.dump();if(wire.size()>1024*1024)throw std::runtime_error("Request too large");
 #ifndef _WIN32
-    process_.SetDeadline(std::chrono::seconds(request.value("op","")=="install_segmentation"?180:45));
+    const auto op=request.value("op","");
+    process_.SetDeadline(std::chrono::seconds(op=="install_segmentation"||op=="install_model"?180:45));
 #endif
     std::array<unsigned char,4> header{};
     for(int i=0;i<4;++i)header[i]=static_cast<unsigned char>((wire.size()>>(i*8))&255);
@@ -167,7 +169,7 @@ public:
     const auto ticket=++ticket_;
     Enqueue([=]{if(generation!=generation_)return;
       Display(Rpc({{"op","frame"},{"index",index},{"overlays",overlays},
-                   {"view",view},{"segmentation_model",model},{"preview_width",preview_width}}),ticket);},true);
+                   {"view",view},{"model",model},{"segmentation_model",model},{"preview_width",preview_width}}),ticket);},true);
     return ticket;
   }
   void Calibration(const std::string&path) {
@@ -186,13 +188,19 @@ public:
       Publish([&](Snapshot&s){s.busy=false;s.operation.clear();s.error.clear();s.status="Calibration loaded / image refreshed";});
     });
   }
-  void InstallSegmentation(const std::string&model) {
+  void Models() {
+    Enqueue([this]{auto reply=Rpc({{"op","model_catalog"}});
+      Publish([&](Snapshot&s){s.models=reply.meta.at("models");});});
+  }
+  void InstallModel(const std::string&model) {
     Enqueue([=]{
       Publish([&](Snapshot&s){s.busy=true;s.operation="install";s.status="Installing verified "+model+" weights...";s.error.clear();});
-      Rpc({{"op","install_segmentation"},{"model",model}});
-      Publish([&](Snapshot&s){s.busy=false;s.operation.clear();s.status=model+" weights installed";});
+      Rpc({{"op","install_model"},{"model",model}});
+      const auto catalog=Rpc({{"op","model_catalog"}});
+      Publish([&](Snapshot&s){s.models=catalog.meta.at("models");s.busy=false;s.operation.clear();s.status=model+" weights installed";});
     });
   }
+  void InstallSegmentation(const std::string&model){InstallModel(model);}
   void Run(const std::string&algorithm,int limit,const std::string&view,const std::string&model,bool overlays=true,int preview_width=960) {
     const auto generation=Get()->source_generation;if(generation!=generation_)return;
     cancel_=false;
@@ -212,7 +220,7 @@ public:
       for(int i=0;i<count&&!cancel_;++i) {
         const bool image=(i%4==0||i+1==count);
         auto r=Rpc({{"op","vo_step"},{"index",i},{"overlays",overlays},{"image",image},
-                    {"view",view},{"segmentation_model",model},{"preview_width",preview_width}});
+                    {"view",view},{"model",model},{"segmentation_model",model},{"preview_width",preview_width}});
         const auto&p=r.meta.at("pose");positions.push_back(Position(p.at("position")));
         milliseconds+=p.value("processing_ms",0.);
         const auto status=p.value("status","");

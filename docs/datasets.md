@@ -1,9 +1,10 @@
 # 실제 샘플과 데이터셋 카탈로그
 
-이 개발 환경에는 KITTI 외에 **CamVid 도로 분할 정답 3쌍**과 **TUM 실내 RGB 12장**을 추가했습니다. 원본 이미지·정답·다운로드 조각은 `.cache/examples/`에만 저장합니다. 저장소에는 재현 도구와 출처 메타데이터만 포함합니다. 아래 `sample_available` 상태는 이 환경에서 확보·검증한 샘플을 뜻하며, 새로 복제한 저장소의 캐시는 비어 있습니다.
+기본 주행 샘플은 **KITTI Raw camera02 연속 120프레임**입니다. 약 12.292초의 실제 도로 영상으로 순서를 보존하는 VO 실험을 실행할 수 있습니다. **CamVid 도로 분할 정답 3쌍**과 **TUM 실내 RGB 12장**도 유지합니다. 원본 이미지·정답·다운로드 조각은 기본 `.cache/examples/` 또는 앱에서 선택한 저장 폴더에 둡니다. 저장소에는 재현 도구와 출처 메타데이터만 포함합니다. 새로 복제한 저장소의 캐시는 비어 있으며 앱에서 다운로드할 수 있습니다.
 
 | 데이터 | 로컬 샘플 경로 | 실제 포함 내용 | 사용할 때의 조건 |
 |---|---|---|---|
+| KITTI Raw 0005 / 연속 120 | `.cache/examples/kitti_raw_0005_120` | 1242×375 원본 camera02 PNG 120장, 원본 전체 시각, 정수 ns sidecar, 일별 보정값 | 약 12.291919872초, 연속 프레임. 단안 VO는 arbitrary scale이며 이 부분집합에 정답 궤적은 없음 |
 | CamVid | `.cache/examples/camvid_samples` | 960×720 도로 이미지 3장, 원본 색상 GT, 32개 클래스 ID 마스크·색상표 | 서로 다른 시퀀스의 독립 스틸. 시간·카메라 보정값 없음, VO 비활성화 |
 | TUM Freiburg1 xyz | `.cache/examples/tum_fr1_xyz` | 640×480 RGB 12장, 원본 시각, 별도 공식 궤적, FR1 RGB K·왜곡계수 | RGB만 확보. 파일 사이 촬영 간격이 크고 일정하지 않으며 연속 프레임 샘플이 아님 |
 | KITTI Object | `.cache/examples/kitti_object_single` | 기존 `000013` 영상, 차량 3D GT, 이미지별 원본 P2 등 | 독립 Object 샘플, VO·시간 기반 추적 제외 |
@@ -13,26 +14,67 @@
 
 ![실제 네이티브 앱의 데이터셋 선택 화면](images/dataset-library.png)
 
-## 재현
+## 앱에서 받기와 재현
+
+Datasets 탭에서 기본 KITTI 연속 주행 샘플 또는 CamVid/TUM을 선택하고 다운로드를 시작합니다. 작업별 최대 전송량을 확인할 수 있고, 진행 중에는 수신량·남은 예산·완료 파일 수를 표시합니다. 취소하면 완료된 원본 파일을 보존하며, 다음 다운로드에서 CRC 또는 고정 SHA256을 확인해 재사용합니다. 완료된 샘플을 열면 카메라·분할·VO 화면에 연결됩니다. 참조 항목에는 실행 가능한 다운로드가 없는 상태를 표시합니다.
+
+저장 위치·전송 한도·완료 후 자동 열기와 최근 로컬 데이터셋은 ignored `.cache/settings.json`에 저장합니다. 다운로드는 뷰어와 별도 프로세스에서 실행하므로 영상·3D 화면을 계속 사용할 수 있습니다. 자동 열기는 진행 중인 VO 작업이 끝난 뒤 수행합니다. `Open / register local dataset`이나 영상 드래그 앤 드롭으로 외부 데이터를 가져올 수도 있습니다. 마지막 성공한 실제 입력은 다음 앱 실행에서 복원하며 `--demo`는 명시적으로 합성 장면을 엽니다.
+
+앱 자체의 다운로드·검증·열기를 같은 경로로 재현하려면 다음 명령을 사용합니다.
+
+```sh
+./build/vision_studio --download-dataset kitti_raw_0005_120 \
+  --dataset-cache /absolute/path/to/datasets --download-max-mb 160
+```
 
 프로젝트 루트에서 기본 Python 의존성을 설치한 뒤 실행합니다. Windows에서는 설치 환경에 따라 `python3` 대신 `python`을 사용합니다.
 
 ```sh
 python3 -m pip install -r requirements.txt
 python3 python/fetch_examples.py --list
+python3 python/fetch_examples.py --dataset kitti_raw_0005_120 --max-bytes 160000000
 python3 python/fetch_examples.py --dataset camvid_samples
 python3 python/fetch_examples.py --dataset tum_fr1_xyz
-# 위 두 샘플을 함께 확보
-python3 python/fetch_examples.py --dataset all --max-bytes 20000000
+# 실행 가능한 기본 샘플 세 종류를 한 작업 예산으로 확보
+python3 python/fetch_examples.py --dataset all --max-bytes 160000000
 ```
 
-실행 가능한 다운로더는 CamVid와 TUM입니다. KITTI는 이전 단계에서 확보한 캐시이며, EuRoC 및 다른 확장 후보는 참조 항목입니다. 이 도구가 로그인하거나 원본 전체 데이터셋을 자동 설치하지는 않습니다.
+실행 가능한 다운로더는 KITTI 연속 120프레임, CamVid, TUM입니다. 기존 KITTI Object 1장·Raw 8프레임은 별도 로컬 캐시이며, EuRoC 및 다른 확장 후보는 참조 항목입니다. 공식 공개 HTTPS 주소에서 선택한 파일만 받으며 개인정보나 토큰을 사용하지 않습니다.
 
-전송 상한은 기본 **100,000,000바이트**이며 더 작은 값을 지정할 수 있습니다. `.cache/examples/extended-download-ledger.json`이 실제 수신 바이트를 누적하므로 재실행해도 상한이 초기화되지 않습니다. 같은 캐시의 동시 다운로드는 잠금으로 막습니다. 완료된 샘플은 SHA256을 확인하고 네트워크 없이 재사용합니다. 종료 신호로 중단되어 `dataset-download.lock`만 남았다면 실행 중인 다운로더가 없는지 확인한 뒤 해당 잠금 파일을 정리합니다.
+전송 상한은 **작업당 기본 160,000,000바이트, 최대 250,000,000바이트**입니다. 더 작은 값을 지정할 수 있습니다. `all`은 선택한 샘플들이 한 작업 예산을 공유합니다. 이전 작업의 수신량은 새 작업 예산을 소비하지 않습니다. `.cache/examples/extended-download-ledger.json`은 별도로 전체 수신 이력을 보존합니다. 실제 수신량과 남은 예산은 해당 작업 기준입니다.
+
+같은 캐시의 동시 다운로드는 PID 잠금으로 막습니다. 완료된 샘플은 SHA256을 확인하고 네트워크 없이 재사용합니다. 모든 원본 파일과 `SOURCE.json`은 같은 디렉터리의 `.part`에 쓴 뒤 원자적으로 교체합니다. 완료 여부는 모든 검증을 마친 뒤에만 true가 됩니다. 취소는 HTTP 요청 전·256KiB 수신 단위·파일 처리 사이에 확인합니다. 네트워크 호출이 멈추면 앱 작업 프로세스가 종료될 수 있으며, 그 요청에서 아직 완성하지 못한 파일은 다음에 다시 받습니다.
 
 모든 데이터 요청은 **HTTP 206과 요청에 일치하는 Content-Range를 본문을 읽기 전에 확인**합니다. Range를 무시한 응답은 읽지 않고 중단합니다. TLS 인증서를 검증하고, ZIP은 선택 멤버만 크기·CRC를 확인해 추출합니다. CamVid 원본 7개 파일과 TUM 압축 접두부·궤적은 실제 확인한 SHA256을 카탈로그에 고정했습니다. 이 값은 업스트림이 별도로 공표한 체크섬이라는 뜻은 아닙니다.
 
-이번 추가 작업은 서버 확인용 요청을 포함해 **11,299,160바이트**를 수신했습니다. 실제 TUM TGZ 전체는 448,204,271바이트이므로 8,388,608바이트 접두부에서 완전한 PNG만 선택했습니다. 압축 파일 끝의 CRC는 확보할 수 없으며, 원본 전체 다운로드로 표시하지 않습니다.
+CamVid/TUM을 처음 추가한 작업은 서버 확인용 요청을 포함해 **11,299,160바이트**를 수신했습니다. 실제 TUM TGZ 전체는 448,204,271바이트이므로 8,388,608바이트 접두부에서 완전한 PNG만 선택했습니다. 압축 파일 끝의 CRC는 확보할 수 없으며, 원본 전체 다운로드로 표시하지 않습니다.
+
+## KITTI 연속 주행과 정확한 시간
+
+[KITTI 공식 Raw 안내](https://www.cvlibs.net/datasets/kitti/raw_data.php)의 synced+rectified camera02를 사용합니다. 전체 약 646MB ZIP을 받는 대신 중앙 디렉터리와 `0000000000.png`부터 `0000000119.png`까지 120개 멤버만 HTTP Range로 추출합니다. 각 파일은 원본 ZIP의 크기·CRC와 SHA256을 검증합니다. 기존 8프레임 캐시가 있으면 같은 원본 CRC를 확인해 복사하며, 중단한 120프레임 폴더에서도 검증된 파일을 재사용합니다.
+
+이 환경의 실제 확보 작업은 기존 8프레임과 보정·시각 파일 12개를 재사용하여 **99,985,074바이트**를 수신했습니다. 완료 후 KITTI/CamVid/TUM 세 샘플을 모두 다시 확인했으며, 추가 수신량은 0바이트였습니다.
+
+`source/image_02_timestamps.txt`는 원본 154행 전체를 보존합니다. `SOURCE.json`의 선택 index·원본 문자열·정수 ns·상대 ns 배열이 120개 영상과 1:1로 대응합니다. `timestamps_ns.txt`는 원본 날짜·시각을 정수 연산으로 변환한 Unix-origin ns이며, 타임존은 미지정입니다. UTC 시각으로 가정하지 않습니다. `times.txt`는 첫 프레임 기준의 정확한 상대초를 소수점 9자리로 기록합니다. 첫 시각은 `2011-09-26 13:04:32.345808896`, 마지막은 `2011-09-26 13:04:44.637728768`입니다.
+
+`calibration.json`은 원본 `P_rect_02`의 K를 사용하고, 영상은 이미 rectified 상태이므로 D=0입니다. 원본 camera/Velodyne/IMU 보정 텍스트도 유지하지만, 이 부분집합에는 IMU·LiDAR·ego pose·객체/분할 정답이 없습니다. 이 데이터의 단안 VO 결과는 실제 알고리즘 출력이며 metric 궤적 정확도 평가와 구분합니다. 데이터 조건과 인용은 [KITTI 공식 저작권·인용 안내](https://www.cvlibs.net/datasets/kitti/index.php)를 따릅니다.
+
+로컬 실행에서 ORB와 KLT가 각각 120/120프레임을 처리했습니다(초기화 1, tracked 119). 두 run의 원본 ns와 내보낸 TUM 파일의 소수 시각도 원본 120개 정수와 정확히 일치했습니다. 이는 입력·처리·시각 보존 검증이며, 임의 scale과 loop closure 부재는 그대로입니다.
+
+개발용 호출 API는 다음과 같습니다. `progress`는 JSON으로 표현 가능한 dict를 받고, `cancel()`이 true면 `DownloadCancelled`를 발생시킵니다.
+
+```python
+from fetch_examples import fetch_dataset
+
+result = fetch_dataset(
+    "kitti_raw_0005_120",
+    progress=lambda event: print(event),
+    cancel=lambda: False,
+    max_bytes=160_000_000,
+)
+```
+
+진행 dict에는 `dataset_id`, `phase`, `message`, `bytes_done`, `max_bytes`, `bytes_remaining`, `files_done`, `files_total`, `current_file`이 포함됩니다. `max_bytes`는 작업 예산이므로 예상 전체 파일 크기와 다릅니다. 반환값의 `downloaded_bytes`는 이번 작업, `total_body_bytes`는 감사 이력의 누적 수신량입니다.
 
 ## CamVid: 픽셀 정답과 모델 예측 비교
 

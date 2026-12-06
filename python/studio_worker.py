@@ -1,6 +1,7 @@
 """Persistent worker: little-endian uint32 JSON size, JSON, optional RGBA bytes."""
 import json
 from collections import OrderedDict
+import importlib.util
 import struct
 import sys
 import time
@@ -12,6 +13,23 @@ from studio_core import DemoSource,FileSource,VisualOdometry,metadata,corners,pr
 from studio_adas import AdasRules
 from studio_tracking import CvGreedyTracker
 from studio_segmentation import PersonSegmentation,DeepLabSegmentation,install_model,colorize,valid_weights,MODEL_PATH,MODEL_SPECS,model_path
+from studio_models import MODEL_REGISTRY,get_model,install_model as install_extra_model,model_status as extra_model_status
+
+
+def model_catalog():
+    entries=[]
+    for ident,name,scope,license_name,upstream in [
+        ("pphumanseg","PPHumanSeg","Person / background","Apache-2.0","https://github.com/opencv/opencv_zoo/tree/main/models/human_segmentation_pphumanseg"),
+        ("deeplabv3_mobilenet","DeepLabV3 MobileNetV3","VOC21; no road or lane class","Torchvision BSD-3-Clause; checkpoint training data terms apply","https://pytorch.org/vision/stable/models/generated/torchvision.models.segmentation.deeplabv3_mobilenet_v3_large.html")]:
+        installed=valid_weights(model_path(ident),ident)
+        missing=[module for module in (["torch","torchvision"] if ident=="deeplabv3_mobilenet" else ["cv2"])
+                 if importlib.util.find_spec(module) is None]
+        entries.append({"model":ident,"name":name,"task":"segmentation","class_scope":scope,
+            "license":license_name,"upstream":upstream,"installed":installed,
+            "available":installed and not missing,"missing_dependencies":missing,"download_bytes":MODEL_SPECS[ident]["bytes"]})
+    for ident,spec in MODEL_REGISTRY.items():
+        entries.append({**spec,**extra_model_status(ident),"model":ident})
+    return entries
 
 def exact(stream,n):
     blocks=[]
@@ -28,6 +46,7 @@ class Engine:
         self.tracker=CvGreedyTracker()
         self.segmenter=None
         self.deeplab_segmenter=None
+        self.extra_models={}
         self.last_evaluated_index=None
         self.clear_cache()
     def clear_cache(self):
@@ -36,6 +55,7 @@ class Engine:
         self.cached_index=None
         self.cached_frame=None
         self.mask_cache=OrderedDict()
+        self.detection_cache={}
         self.cached_temporal=None
     def frame(self,index):
         hit=self.cached_index==index and self.cached_frame is not None
@@ -43,6 +63,7 @@ class Engine:
             self.cached_frame=None
             self.cached_index=None
             self.mask_cache.clear()
+            self.detection_cache.clear()
             self.cached_frame=self.source.frame(index)
             self.cached_index=index
         return *self.cached_frame,hit
@@ -64,17 +85,21 @@ class Engine:
         if op=="import_tum":
             units=r.get("units","arbitrary")
             if units not in {"meters","arbitrary"}: raise ValueError("Unknown trajectory units")
-            rows=read_tum(r["path"])
-            return {"trajectory":[{"timestamp_ns":round(v[0]*1e9),"position":v[1:4],"orientation_xyzw":v[4:]} for v in rows],
+            rows=read_tum(r["path"],exact_timestamps=True)
+            return {"trajectory":[{"timestamp_ns":int(v[0]),"position":v[1:4],"orientation_xyzw":v[4:]} for v in rows],
                     "units":units,"name":Path(r["path"]).stem},None
-        if op=="install_segmentation":
+        if op=="model_catalog":
+            return {"models":model_catalog()},None
+        if op in {"install_segmentation","install_model"}:
             model=r.get("model","pphumanseg")
-            if model not in MODEL_SPECS:
-                raise ValueError("Unknown optional segmentation model")
-            result=install_model(model=model)
+            if model in MODEL_SPECS:result=install_model(model=model)
+            elif model in MODEL_REGISTRY:result=install_extra_model(model)
+            else:raise ValueError("Unknown optional model")
             self.segmenter=None
             self.deeplab_segmenter=None
             self.mask_cache.clear()
+            self.detection_cache.clear()
+            self.extra_models.clear()
             return {"segmentation":result},None
         if op=="segmentation_status":
             model=r.get("model","pphumanseg")
@@ -143,10 +168,15 @@ class Engine:
         if not isinstance(r.get("index"),int) or isinstance(r.get("index"),bool):
             raise ValueError("Frame index must be an integer")
         requested_view=r.get("view","rgb")
-        if requested_view not in {"rgb","segmentation"}:
+        if requested_view not in {"rgb","segmentation","detection"}:
             raise ValueError("Unknown camera view")
-        if requested_view=="segmentation" and r.get("segmentation_model","annotation") not in {"annotation",*MODEL_SPECS}:
+        selected_model=r.get("model",r.get("segmentation_model","annotation"))
+        segmentation_models={ident for ident,spec in MODEL_REGISTRY.items() if spec["task"]=="segmentation"}
+        detection_models={ident for ident,spec in MODEL_REGISTRY.items() if spec["task"]=="detection_2d"}
+        if requested_view=="segmentation" and selected_model not in {"annotation",*MODEL_SPECS,*segmentation_models}:
             raise ValueError("Unknown segmentation model")
+        if requested_view=="detection" and selected_model not in detection_models:
+            raise ValueError("Unknown 2D detection model")
         preview_width=r.get("preview_width",960)
         if not isinstance(preview_width,int) or isinstance(preview_width,bool) or not 320<=preview_width<=1920:
             raise ValueError("Preview width must be an integer between 320 and 1920")
@@ -159,7 +189,7 @@ class Engine:
         result={"index":i,"timestamp_ns":timestamp_ns,"boxes":boxes,
                 "relative_time_s":self.source.time(i),
                 "overlays":bool(r.get("overlays",True)),
-                "segmentation_model":r.get("segmentation_model","annotation"),
+                "segmentation_model":selected_model,"model":selected_model,
                 "scenario":getattr(self.source,"scenario","recording"),
                 "camera_view":getattr(self.source,"camera_view","front"),
                 "ego_speed_mps":getattr(self.source,"ego_speed_mps",None),
@@ -206,7 +236,7 @@ class Engine:
         stage=time.perf_counter()
         segmentation_hit=False
         if requested_view=="segmentation":
-            model=r.get("segmentation_model","annotation")
+            model=selected_model
             if model in self.mask_cache:
                 mask,stored=self.mask_cache[model]
                 self.mask_cache.move_to_end(model)
@@ -227,6 +257,13 @@ class Engine:
                 except (ValueError,OSError,cv2.error,RuntimeError,ImportError) as error:
                     mask,information=None,{"kind":"prediction","source":model,
                                            "available":False,"error":str(error)}
+            elif model in segmentation_models:
+                try:
+                    if model not in self.extra_models:self.extra_models[model]=get_model(model)
+                    mask,information=self.extra_models[model].predict(image)
+                except (ValueError,OSError,cv2.error,RuntimeError,ImportError) as error:
+                    mask,information=None,{"kind":"prediction","source":model,"model":model,
+                        "available":False,"error":str(error)}
             else:
                 raise ValueError("Unknown segmentation model")
             if mask is not None:
@@ -241,8 +278,34 @@ class Engine:
             result["segmentation"]=information
         stages["segmentation"]=(time.perf_counter()-stage)*1000
         stage=time.perf_counter()
+        detection_hit=False
+        if requested_view=="detection":
+            model=selected_model
+            try:
+                if model in self.detection_cache:
+                    detections,stored=self.detection_cache[model]
+                    information={**stored,"processing_ms":0.,"original_processing_ms":stored.get("processing_ms")}
+                    detection_hit=True
+                else:
+                    if model not in self.extra_models:self.extra_models[model]=get_model(model)
+                    detections,information=self.extra_models[model].predict(image)
+                    self.detection_cache[model]=(detections,dict(information))
+                image=image.copy()
+                for item in detections:
+                    x0,y0,x1,y1=np.asarray(item["bbox_xyxy"],int)
+                    cv2.rectangle(image,(x0,y0),(x1,y1),(88,224,255),2)
+                    label=f'{item["class_name"]} {item["confidence"]:.2f}'
+                    cv2.putText(image,label,(max(0,x0),max(15,y0-5)),cv2.FONT_HERSHEY_SIMPLEX,.5,(88,224,255),1,cv2.LINE_AA)
+                result["view"]="detection"
+                result["detections_2d"]=detections
+                information.update(available=True,cache_hit=detection_hit)
+            except (ValueError,OSError,cv2.error,RuntimeError,ImportError) as error:
+                information={"kind":"prediction","model":model,"source":model,"available":False,"error":str(error)}
+            result["detection"]=information
+        stages["detection"]=(time.perf_counter()-stage)*1000
+        stage=time.perf_counter()
         if r.get("overlays",True):
-            if result["view"]=="rgb": image=image.copy()
+            if image is self.cached_frame[0]: image=image.copy()
             for point in points[:400]: cv2.circle(image,tuple(np.asarray(point,dtype=int)),2,(155,225,100),-1)
             for box in boxes:
                 uv,valid=self.source.project_box(box) if hasattr(self.source,"project_box") else project(corners(box),self.source.k)
@@ -261,6 +324,7 @@ class Engine:
         result.update({"width":rgba.shape[1],"height":rgba.shape[0],"image_bytes":rgba.nbytes})
         result["performance"]={"stages_ms":stages,"worker_total_ms":(time.perf_counter()-started)*1000,
             "frame_cache_hit":frame_hit,"segmentation_cache_hit":segmentation_hit,
+            "detection_cache_hit":detection_hit,
             "temporal_cache_hit":temporal_hit,"cache_bytes":self.cache_bytes(),"preview_width":preview_width,
             "scope":"worker computation; excludes JSON serialization, IPC and rendering"}
         return result,pixels

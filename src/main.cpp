@@ -1,5 +1,7 @@
 #include "backend.hpp"
 #include "dataset_catalog.hpp"
+#include "dataset_download.hpp"
+#include "studio_settings.hpp"
 #include "scene.hpp"
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -9,6 +11,7 @@
 #include <cmath>
 #include <csignal>
 #include <cctype>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -105,9 +108,16 @@ void Theme() {
   s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};
 }
 struct Ui {
-  int page{},scenario{},method{},limit{100},view{},model{},catalog_selection{},dataset_selection{},import_units{},preview_width{960};
+  int page{},scenario{},method{},limit{100},view{},model{},detector{},model_selection{},catalog_selection{},dataset_selection{},import_units{},preview_width{960};
   bool playing{},overlays{true},tracking{true},landmarks{true},metric{};
   bool needs_frame{};
+  bool models_requested{};
+  int download_budget_mb{160};
+  char dataset_folder[4096]{},import_path[4096]{};
+  std::string settings_error;
+  std::string wanted_model;
+  std::filesystem::path pending_download_open;
+  std::uint64_t download_revision{},remembered_generation=~std::uint64_t(0);
   char source[2048]{},calibration[2048]{},trajectory[2048]{},filter[128]{};
   Camera perception_camera,odom_camera;
   Texture image;
@@ -118,8 +128,16 @@ struct Ui {
   double last_advance{};
   std::size_t fitted_runs{};
   std::uint64_t pending_ticket{},seen_generation=~std::uint64_t(0);
-  std::string View()const{return view?"segmentation":"rgb";}
-  std::string Model()const{return model==1?"pphumanseg":model==2?"deeplabv3_mobilenet":"annotation";}
+  std::string View()const{return view==1?"segmentation":view==2?"detection":"rgb";}
+  std::string Model()const {
+    if(view==2)return detector?"yolox_s":"nanodet";
+    return model==1?"pphumanseg":model==2?"deeplabv3_mobilenet":model==3?"segformer_b0_cityscapes":model==4?"twinlitenet":"annotation";
+  }
+  void SelectModel(const std::string&id) {
+    if(id=="nanodet"||id=="yolox_s"){view=2;detector=id=="yolox_s";}
+    else {view=1;model=id=="pphumanseg"?1:id=="deeplabv3_mobilenet"?2:id=="segformer_b0_cityscapes"?3:id=="twinlitenet"?4:0;}
+    needs_frame=true;
+  }
   void Request(Backend&backend,const Snapshot&s,int index){pending_ticket=backend.Frame(index,overlays,View(),Model(),s.source_generation,preview_width);}
   void Frame(Backend&backend,const Snapshot&s){Request(backend,s,s.index);}
 };
@@ -176,20 +194,24 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
   }
   ImGui::SeparatorText("Vision layers");
   ImGui::BeginDisabled(s.busy);
-  bool changed=ImGui::Checkbox("Image boxes / feature tracks",&u.overlays);
+  bool changed=ImGui::Checkbox("GT boxes / feature tracks",&u.overlays);
   ImGui::Checkbox("Tracking output",&u.tracking);
   ImGui::Checkbox("Synthetic scene landmarks",&u.landmarks);
-  ImGui::SetNextItemWidth(-1);const char*views[]={"Camera RGB","Segmentation overlay"};
-  changed|=ImGui::Combo("##ImageView",&u.view,views,2);
+  ImGui::SetNextItemWidth(-1);const char*views[]={"Camera RGB","Segmentation overlay","2D detection predictions"};
+  changed|=ImGui::Combo("##ImageView",&u.view,views,3);
   ImGui::SetNextItemWidth(-1);
   const char*resolutions[]={"Preview: 640 px","Preview: 960 px","Preview: 1280 px"};
   int resolution=u.preview_width<=640?0:u.preview_width<=960?1:2;
   if(ImGui::Combo("##PreviewWidth",&resolution,resolutions,3)){u.preview_width=resolution==0?640:resolution==1?960:1280;changed=true;}
-  if(u.view) {
+  if(u.view==1) {
     ImGui::SetNextItemWidth(-1);
-    const char*models[]={"Annotation masks (GT)","PPHumanSeg (person/background)","DeepLabV3 MobileNet (21 VOC classes)"};
-    changed|=ImGui::Combo("##SegModel",&u.model,models,3);
+    const char*models[]={"Annotation masks (GT)","PPHumanSeg (person/background)","DeepLabV3 MobileNet (VOC21)","SegFormer B0 (Cityscapes19)","TwinLiteNet (road / lane)"};
+    changed|=ImGui::Combo("##SegModel",&u.model,models,5);
     if(u.model&&ImGui::Button("Install optional segmentation weights",{-1,0})){backend.InstallSegmentation(u.Model());u.needs_frame=true;}
+  } else if(u.view==2) {
+    ImGui::SetNextItemWidth(-1);const char*detectors[]={"NanoDet (COCO80)","YOLOX-s (COCO80)"};
+    changed|=ImGui::Combo("##Detector",&u.detector,detectors,2);
+    if(ImGui::Button("Install detector weights",{-1,0})){backend.InstallModel(u.Model());u.needs_frame=true;}
   }
   if(changed&&!s.source.empty())u.Frame(backend,s);
   ImGui::EndDisabled();
@@ -199,6 +221,13 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
     if(seg.contains("error"))ImGui::TextWrapped("%s",Field(seg,"error").c_str());
     if(seg.value("cache_hit",false))Muted("Segmentation: cached mask");
     else if(seg.contains("processing_ms"))ImGui::Text("Seg compute: %.1f ms",seg.at("processing_ms").get<double>());
+  }
+  if(s.frame.contains("detection")) {
+    const auto&det=s.frame.at("detection");
+    Muted("2D detector: "+Field(det,"model",Field(det,"source")));
+    if(det.contains("error"))ImGui::TextWrapped("%s",Field(det,"error").c_str());
+    else if(det.value("cache_hit",false))Muted("Detection: cached predictions");
+    else ImGui::Text("Detector compute: %.1f ms",det.value("processing_ms",0.));
   }
   ImGui::SeparatorText("Ordered VO experiment");
   const char*methods[]={"ORB + essential matrix","KLT + essential matrix"};
@@ -230,7 +259,8 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
 }
 void CameraPanel(Ui&u,const Snapshot&s) {
   ImGui::Text("CAMERA  /  %s",Field(s.frame,"camera_view","front").c_str());
-  ImGui::SameLine();Muted(Field(s.frame,"view","rgb")=="segmentation"?"segmentation":"RGB + annotations");
+  ImGui::SameLine();Muted(Field(s.frame,"view","rgb")=="segmentation"?"segmentation":
+    Field(s.frame,"view","rgb")=="detection"?"2D model predictions":"RGB + annotations");
   auto size=ImGui::GetContentRegionAvail();float width=size.x;
   if(u.image.handle)ImGui::Image(ImTextureID(u.image.handle),{width,width*float(u.image.height)/u.image.width});
   else {ImGui::Dummy({width,width*.5625f});Muted("Waiting for the camera worker...");}
@@ -271,6 +301,21 @@ void CameraPanel(Ui&u,const Snapshot&s) {
         ImGui::ColorButton(("##Class"+Field(item,"id")).c_str(),color,ImGuiColorEditFlags_NoTooltip,{14,14});
         ImGui::SameLine();Text(Field(item,"name"));
       }
+    }
+  }
+  if(s.frame.contains("detection")) {
+    const auto&det=s.frame.at("detection");
+    if(det.value("available",false)) {
+      Text("2D predictions: "+Field(det,"model"));
+      Muted("Pixel boxes and class confidence; no metric distance or 3D geometry.");
+    } else if(det.contains("error"))ImGui::TextWrapped("%s",Field(det,"error").c_str());
+    if(s.frame.contains("detections_2d")&&ImGui::BeginTable("Detections2D",2,ImGuiTableFlags_RowBg)) {
+      ImGui::TableSetupColumn("Predicted class");ImGui::TableSetupColumn("Confidence");ImGui::TableHeadersRow();
+      for(const auto&item:s.frame.at("detections_2d")) {
+        ImGui::TableNextRow();ImGui::TableNextColumn();Text(Field(item,"class_name"));
+        ImGui::TableNextColumn();ImGui::Text("%.2f",item.value("confidence",0.));
+      }
+      ImGui::EndTable();
     }
   }
   if(s.frame.contains("ego_speed_mps")&&s.frame.at("ego_speed_mps").is_number())ImGui::Text("Known ego speed: %.2f m/s",s.frame.at("ego_speed_mps").get<double>());
@@ -369,12 +414,58 @@ void Research(Ui&u,const std::vector<Json>&catalog) {
     ImGui::EndChild();ImGui::EndTable();
   }
 }
-void DatasetLibrary(Ui&u,Backend&backend,const Snapshot&s,const std::filesystem::path&root,const std::vector<Json>&datasets) {
+void SaveDatasetStorage(Ui&u,StudioSettings&settings) {
+  const auto path=std::filesystem::u8path(u.dataset_folder);
+  if(!path.is_absolute())throw std::runtime_error("Choose an absolute dataset storage path");
+  std::filesystem::create_directories(path);
+  settings.dataset_cache=std::filesystem::weakly_canonical(path);
+  settings.download_max_bytes=std::uint64_t(u.download_budget_mb)*1'000'000;
+  settings.Save();u.local_samples.clear();u.settings_error.clear();
+  std::snprintf(u.dataset_folder,sizeof(u.dataset_folder),"%s",settings.dataset_cache.u8string().c_str());
+}
+void DatasetLibrary(Ui&u,Backend&backend,const Snapshot&s,StudioSettings&settings,DatasetDownload&downloader,
+                    const DatasetDownloadSnapshot&download,const std::vector<Json>&datasets) {
   Text("DATASET LIBRARY");
-  Muted("Small local excerpts for input validation. Full benchmark datasets remain separate downloads.");
+  Muted("Download a verified starter dataset, or import an existing local recording.");
   if(datasets.empty()){Muted("No dataset catalog found.");return;}
+  ImGui::BeginDisabled(download.active);
+  ImGui::SetNextItemWidth(std::max(180.f,ImGui::GetContentRegionAvail().x-200));
+  ImGui::InputTextWithHint("##DatasetFolder","Dataset storage folder",u.dataset_folder,sizeof(u.dataset_folder));
+  ImGui::SameLine();
+  if(ImGui::Button("Save storage settings")) {
+    try{SaveDatasetStorage(u,settings);}catch(const std::exception&e){u.settings_error=e.what();}
+  }
+  ImGui::SetNextItemWidth(120);ImGui::InputInt("Download limit [MB]",&u.download_budget_mb);
+  u.download_budget_mb=std::clamp(u.download_budget_mb,1,250);
+  if(ImGui::IsItemDeactivatedAfterEdit()) {
+    settings.download_max_bytes=std::uint64_t(u.download_budget_mb)*1'000'000;
+    try{settings.Save();u.settings_error.clear();}catch(const std::exception&e){u.settings_error=e.what();}
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if(ImGui::Checkbox("Open dataset when ready",&settings.open_after_download)) {
+    try{settings.Save();u.settings_error.clear();}catch(const std::exception&e){u.settings_error=e.what();}
+  }
+  Muted("The limit applies to each download. Valid partial files are reused after cancellation or a network error.");
+  if(!u.settings_error.empty())ImGui::TextWrapped("%s",u.settings_error.c_str());
+  if(download.phase!="idle") {
+    ImGui::SeparatorText("Download job");
+    Text(download.dataset_id+" / "+download.phase);ImGui::TextWrapped("%s",download.message.c_str());
+    ImGui::Text("Received %.2f MB / %.0f MB budget",download.downloaded_bytes/1e6,download.max_bytes/1e6);
+    if(download.files_total) {
+      ImGui::ProgressBar(float(download.files_done)/download.files_total,{-1,0});
+      ImGui::Text("%llu / %llu files",static_cast<unsigned long long>(download.files_done),static_cast<unsigned long long>(download.files_total));
+    } else if(download.active)Muted("Checking the archive and preparing files...");
+    if(download.active) {
+      ImGui::BeginDisabled(download.phase=="cancelling");
+      if(ImGui::Button("Cancel download"))downloader.Cancel();
+      ImGui::EndDisabled();
+    }
+    if(!download.error.empty())ImGui::TextWrapped("%s",download.error.c_str());
+  }
+  ImGui::Separator();
   if(ImGui::Button("Refresh local samples")||u.local_samples.size()!=datasets.size()) {
-    u.local_samples.clear();for(const auto&e:datasets)u.local_samples.push_back(LocalSampleReady(root,e));
+    u.local_samples.clear();for(const auto&e:datasets)u.local_samples.push_back(LocalSampleReadyAt(CachedDatasetPath(settings.dataset_cache,e),e));
   }
   if(ImGui::BeginTable("DatasetColumns",2,ImGuiTableFlags_Resizable)) {
     ImGui::TableSetupColumn("Datasets",ImGuiTableColumnFlags_WidthFixed,340);ImGui::TableSetupColumn("Details");
@@ -389,26 +480,94 @@ void DatasetLibrary(Ui&u,Backend&backend,const Snapshot&s,const std::filesystem:
     if(e.contains("sensors"))Text("Sensors: "+e.at("sensors").dump());
     ImGui::TextWrapped("License: %s",Field(e,"license").c_str());
     ImGui::TextWrapped("%s",Field(e,"notes").c_str());
-    const auto relative=Field(e,"sample_path");const auto path=root/relative;
+    const auto path=CachedDatasetPath(settings.dataset_cache,e);
     const bool available=u.local_samples[std::clamp(u.dataset_selection,0,int(datasets.size()-1))];
     if(available) {
       ImGui::TextColored({.38f,.87f,.62f,1},"Local sample available");
-      ImGui::TextWrapped("%s",path.string().c_str());
+      ImGui::TextWrapped("%s",path.u8string().c_str());
       ImGui::BeginDisabled(s.busy);
       if(ImGui::Button("Open local sample")) {
-        if(LocalSampleReady(root,e)){u.playing=false;backend.Open(path.string());u.page=0;}
+        if(LocalSampleReadyAt(path,e)){u.playing=false;backend.Open(path.u8string());u.page=0;}
         else u.local_samples[std::clamp(u.dataset_selection,0,int(datasets.size()-1))]=false;
       }
       ImGui::EndDisabled();
-    } else Muted("Sample is missing or incomplete. Fetch it, then refresh local samples.");
-    const auto command=Field(e,"download_command");
-    if(!command.empty()) {
-      ImGui::SeparatorText("Fetch sample from the project directory");
-      ImGui::TextWrapped("%s",command.c_str());
-      if(ImGui::Button("Copy fetch command"))ImGui::SetClipboardText(command.c_str());
+    } else Muted("Sample has not been downloaded or its files are incomplete.");
+    if(e.contains("sampler")) {
+      ImGui::SeparatorText("Get this dataset");
+      if(e.contains("download_estimate_bytes"))ImGui::Text("Estimated transfer: %.0f MB",e.at("download_estimate_bytes").get<double>()/1e6);
+      ImGui::BeginDisabled(download.active);
+      if(ImGui::Button(available?"Verify cached dataset":"Download dataset")) {
+        settings.download_max_bytes=std::uint64_t(u.download_budget_mb)*1'000'000;
+        try {
+          SaveDatasetStorage(u,settings);
+          if(!downloader.Start(Field(e,"id"),settings.dataset_cache,settings.download_max_bytes))u.settings_error="A download is already running";
+        } catch(const std::exception&error){u.settings_error=error.what();}
+      }
+      ImGui::EndDisabled();
+    } else if(!available)Muted("Automatic download is not configured for this entry. Use its official source and import the local folder.");
+    ImGui::SeparatorText("Import local dataset");
+    ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##LocalDataset","Existing dataset folder or video",u.import_path,sizeof(u.import_path));
+    ImGui::BeginDisabled(s.busy);
+    if(ImGui::Button("Open / register local dataset")&&u.import_path[0]) {
+      u.playing=false;backend.Open(u.import_path);u.page=0;
+    }
+    ImGui::EndDisabled();
+    if(!settings.recent.empty()&&ImGui::CollapsingHeader("Recent local datasets")) {
+      for(std::size_t i=0;i<settings.recent.size();++i) {
+        const auto&recent=settings.recent.at(i);ImGui::PushID(int(i));
+        ImGui::TextWrapped("%s",Field(recent,"path").c_str());
+        ImGui::BeginDisabled(s.busy);
+        if(ImGui::Button("Open recent dataset")){u.playing=false;backend.Open(Field(recent,"path"));u.page=0;}
+        ImGui::EndDisabled();ImGui::PopID();
+      }
     }
     ImGui::SeparatorText("Official source");ImGui::TextWrapped("%s",Field(e,"homepage").c_str());
     if(ImGui::Button("Copy source URL"))ImGui::SetClipboardText(Field(e,"homepage").c_str());
+    ImGui::EndChild();ImGui::EndTable();
+  }
+}
+void Models(Ui&u,Backend&backend,const Snapshot&s) {
+  Text("MODEL LIBRARY");
+  Muted("Select an executable model, install verified weights, and inspect its predictions on your camera data.");
+  ImGui::BeginDisabled(s.busy);
+  if(ImGui::Button("Refresh model status"))backend.Models();
+  ImGui::EndDisabled();
+  if(s.models.empty()){Muted("Checking model weights and optional runtimes...");return;}
+  if(!u.wanted_model.empty()) {
+    for(std::size_t i=0;i<s.models.size();++i)if(Field(s.models.at(i),"model")==u.wanted_model)u.model_selection=int(i);
+    u.wanted_model.clear();
+  }
+  if(ImGui::BeginTable("ModelColumns",2,ImGuiTableFlags_Resizable)) {
+    ImGui::TableSetupColumn("Models",ImGuiTableColumnFlags_WidthFixed,340);ImGui::TableSetupColumn("Details");
+    ImGui::TableNextColumn();ImGui::BeginChild("ModelsList",{0,0},true);
+    for(std::size_t i=0;i<s.models.size();++i) {
+      const auto&entry=s.models.at(i);
+      if(ImGui::Selectable((Field(entry,"name")+"##"+Field(entry,"model")).c_str(),u.model_selection==int(i)))u.model_selection=int(i);
+    }
+    ImGui::EndChild();ImGui::TableNextColumn();ImGui::BeginChild("ModelDetails",{0,0},true);
+    const auto&entry=s.models.at(std::clamp(u.model_selection,0,int(s.models.size()-1)));
+    Text(Field(entry,"name"));ImGui::Separator();Text("Task: "+Field(entry,"task"));
+    ImGui::TextWrapped("%s",Field(entry,"class_scope").c_str());
+    ImGui::Text("Weights: %.2f MB",entry.value("download_bytes",0.)/1e6);
+    if(entry.value("installed",false))ImGui::TextColored({.38f,.87f,.62f,1},"Weights verified");
+    else Muted("Weights are missing or did not pass verification.");
+    if(entry.contains("missing_dependencies")&&!entry.at("missing_dependencies").empty()) {
+      ImGui::TextWrapped("Additional runtime required: %s",entry.at("missing_dependencies").dump().c_str());
+      if(ImGui::Button("Copy optional runtime setup"))ImGui::SetClipboardText("python3 -m pip install -r requirements-models.txt");
+    }
+    if(entry.contains("provider"))Muted("Runtime: "+Field(entry,"provider"));
+    if(entry.contains("preprocessing"))ImGui::TextWrapped("Input: %s",Field(entry,"preprocessing").c_str());
+    ImGui::SeparatorText("License / source");
+    ImGui::TextWrapped("%s",Field(entry,"license").c_str());
+    ImGui::TextWrapped("%s",Field(entry,"upstream").c_str());
+    if(ImGui::Button("Copy model source"))ImGui::SetClipboardText(Field(entry,"upstream").c_str());
+    ImGui::BeginDisabled(s.busy);
+    if(ImGui::Button(entry.value("installed",false)?"Verify / install model weights":"Install model weights"))backend.InstallModel(Field(entry,"model"));
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(s.busy||!entry.value("available",false)||s.source.empty());
+    if(ImGui::Button("Use model in perception")){u.SelectModel(Field(entry,"model"));u.playing=false;u.page=0;}
+    ImGui::EndDisabled();
+    ImGui::Separator();Muted("2D detectors output pixel boxes. Segmentation outputs image labels. Neither produces metric 3D distance by itself.");
     ImGui::EndChild();ImGui::EndTable();
   }
 }
@@ -434,19 +593,29 @@ int main(int argc,char**argv) {
 #ifndef _WIN32
     std::signal(SIGPIPE,SIG_IGN);
 #endif
-    std::string input,scenario="drive",auto_vo,screenshot,initial_view="rgb",initial_model="annotation";
-    int quit_after=0,start_frame=0,run_frames=100,preview_width=960;bool odometry=false,library=false,dataset_library=false;
+    std::string input,scenario="drive",auto_vo,screenshot,initial_view="rgb",initial_model="annotation",dataset_cache_arg,download_dataset;
+    int quit_after=0,start_frame=0,run_frames=100,preview_width=960,download_limit_mb=0;
+    bool odometry=false,library=false,dataset_library=false,model_library=false,explicit_demo=false;
     for(int i=1;i<argc;++i) {
       std::string a=argv[i];auto value=[&]{if(i+1>=argc)throw std::runtime_error("Missing argument after "+a);return std::string(argv[++i]);};
-      if(a=="--help"){std::cout<<"vision_studio [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view odometry|segmentation|rgb|library|datasets] [--preview-width 320..1920] [--segmentation-model annotation|pphumanseg|deeplabv3_mobilenet] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
+      if(a=="--help"){std::cout<<"vision_studio [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view odometry|segmentation|detection|rgb|library|datasets|models] [--preview-width 320..1920] [--model MODEL_ID] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1..250] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
       if(a=="--input")input=value();else if(a=="--scenario")scenario=value();else if(a=="--frame")start_frame=std::stoi(value());
       else if(a=="--auto-vo")auto_vo=value();else if(a=="--frames")run_frames=std::max(2,std::stoi(value()));
-      else if(a=="--view"){auto v=value();odometry=v=="odometry";library=v=="library";dataset_library=v=="datasets";initial_view=v=="segmentation"?"segmentation":"rgb";}
+      else if(a=="--view"){auto v=value();odometry=v=="odometry";library=v=="library";dataset_library=v=="datasets";model_library=v=="models";initial_view=v=="segmentation"?"segmentation":v=="detection"?"detection":"rgb";}
       else if(a=="--preview-width")preview_width=std::clamp(std::stoi(value()),320,1920);
-      else if(a=="--segmentation-model")initial_model=value();
+      else if(a=="--segmentation-model"||a=="--model")initial_model=value();
+      else if(a=="--download-dataset")download_dataset=value();
+      else if(a=="--dataset-cache")dataset_cache_arg=value();
+      else if(a=="--download-max-mb")download_limit_mb=std::clamp(std::stoi(value()),1,250);
       else if(a=="--screenshot")screenshot=value();else if(a=="--quit-after")quit_after=std::stoi(value());
-      else if(a!="--demo")throw std::runtime_error("Unknown argument: "+a);
+      else if(a=="--demo")explicit_demo=true;
+      else throw std::runtime_error("Unknown argument: "+a);
     }
+    const std::vector<std::string> model_ids={"annotation","pphumanseg","deeplabv3_mobilenet","segformer_b0_cityscapes","twinlitenet","nanodet","yolox_s"};
+    if(std::find(model_ids.begin(),model_ids.end(),initial_model)==model_ids.end())throw std::runtime_error("Unknown model: "+initial_model);
+    const bool detector_model=initial_model=="nanodet"||initial_model=="yolox_s";
+    if(initial_view=="segmentation"&&detector_model)throw std::runtime_error("A 2D detector needs --view detection");
+    if(initial_view=="detection"&&initial_model!="annotation"&&!detector_model)throw std::runtime_error("Detection view needs nanodet or yolox_s");
     if(!glfwInit())throw std::runtime_error("Cannot initialize GLFW");
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,2);
     glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);
@@ -463,22 +632,58 @@ int main(int argc,char**argv) {
       if(std::filesystem::exists(font)){io.Fonts->AddFontFromFileTTF(font,16.f,nullptr,text_ranges);break;}
     }
     Theme();ImGui_ImplGlfw_InitForOpenGL(window,true);ImGui_ImplOpenGL3_Init("#version 150");
-    const std::filesystem::path root=STUDIO_SOURCE_DIR;Backend backend(root);backend.Open(input,scenario);
+    const auto root=std::filesystem::u8path(STUDIO_SOURCE_DIR);StudioSettings settings(root);
+    if(!dataset_cache_arg.empty()) {
+      settings.dataset_cache=std::filesystem::absolute(std::filesystem::u8path(dataset_cache_arg)).lexically_normal();
+      std::filesystem::create_directories(settings.dataset_cache);settings.Save();
+    }
+    if(download_limit_mb){settings.download_max_bytes=std::uint64_t(download_limit_mb)*1'000'000;settings.Save();}
+    if(input.empty()&&!explicit_demo&&download_dataset.empty()&&!settings.last_dataset.empty()&&
+      std::filesystem::exists(std::filesystem::u8path(settings.last_dataset)))input=settings.last_dataset;
+    Backend backend(root);backend.Open(input,scenario);DatasetDownload downloader(root);
     glfwSetWindowUserPointer(window,&backend);
     glfwSetDropCallback(window,[](GLFWwindow*w,int count,const char**paths){if(count>0)static_cast<Backend*>(glfwGetWindowUserPointer(w))->Open(paths[0]);});
-    auto catalog=Catalog(root);auto datasets=Datasets(root);Ui u;u.page=dataset_library?4:library?2:odometry?1:0;u.preview_width=preview_width;
-    u.view=initial_view=="segmentation";u.model=initial_model=="pphumanseg"?1:initial_model=="deeplabv3_mobilenet"?2:0;u.limit=run_frames;
+    auto catalog=Catalog(root);auto datasets=Datasets(root);Ui u;u.page=model_library?5:dataset_library?4:library?2:odometry?1:0;u.preview_width=preview_width;
+    std::snprintf(u.dataset_folder,sizeof(u.dataset_folder),"%s",settings.dataset_cache.u8string().c_str());
+    u.download_budget_mb=int(settings.download_max_bytes/1'000'000);u.settings_error=settings.warning;
+    for(std::size_t i=0;i<datasets.size();++i)if(datasets[i].value("default_dataset",false))u.dataset_selection=int(i);
+    if(!download_dataset.empty()) {
+      const auto entry=std::find_if(datasets.begin(),datasets.end(),[&](const Json&e){return Field(e,"id")==download_dataset&&e.contains("sampler");});
+      if(entry==datasets.end())throw std::runtime_error("Dataset has no automatic downloader: "+download_dataset);
+      u.dataset_selection=int(entry-datasets.begin());u.page=4;settings.open_after_download=true;
+      if(!downloader.Start(download_dataset,settings.dataset_cache,settings.download_max_bytes))throw std::runtime_error("Could not start dataset download");
+    }
+    u.view=initial_view=="segmentation"?1:initial_view=="detection"?2:0;
+    u.model=initial_model=="pphumanseg"?1:initial_model=="deeplabv3_mobilenet"?2:initial_model=="segformer_b0_cityscapes"?3:initial_model=="twinlitenet"?4:0;
+    u.detector=initial_model=="yolox_s";u.limit=run_frames;
+    if(model_library)u.wanted_model=initial_model;
     u.scenario=scenario=="lead_departure"?1:scenario=="rear_approach"?2:0;
     if(u.scenario==2)u.perception_camera.target={-8,0,0};
     bool frame_requested=false,vo_requested=false;int ready_frames=0;const double opened_at=glfwGetTime();
     while(!glfwWindowShouldClose(window)) {
-      glfwPollEvents();auto state=backend.Get();const auto&s=*state;
+      glfwPollEvents();auto state=backend.Get();const auto&s=*state;const auto download=downloader.Get();
+      if(u.download_revision!=download.revision) {
+        u.download_revision=download.revision;
+        if(!download.active) {
+          u.local_samples.clear();
+          if(download.complete&&settings.open_after_download)u.pending_download_open=download.result_path;
+        }
+      }
+      if(!u.pending_download_open.empty()&&!s.busy) {
+        backend.Open(u.pending_download_open.u8string());u.pending_download_open.clear();u.playing=false;u.page=odometry?1:0;
+        continue;
+      }
+      if(!s.busy&&!s.source.empty()&&u.remembered_generation!=s.source_generation) {
+        u.remembered_generation=s.source_generation;
+        try{settings.Remember(s.source);}catch(const std::exception&e){u.settings_error=e.what();}
+      }
       if(u.seen_generation!=s.source_generation) {
         u.seen_generation=s.source_generation;u.playing=false;u.pending_ticket=0;u.needs_frame=u.view||!u.overlays||u.preview_width!=960;
       }
       if(u.pending_ticket&&s.frame_ticket>=u.pending_ticket)u.pending_ticket=0;
       if(!s.error.empty()){u.playing=false;u.pending_ticket=0;}
-      if(!s.busy&&!s.source.empty()) {
+      if(u.page==5&&!u.models_requested){backend.Models();u.models_requested=true;}
+      if(!s.busy&&!s.source.empty()&&(download_dataset.empty()||(download.complete&&Field(s.source,"input_path")==download.result_path.u8string()))) {
         if(!frame_requested&&start_frame>0){u.Request(backend,s,std::clamp(start_frame,0,s.source.value("count",1)-1));frame_requested=true;u.needs_frame=false;}
         else if(!vo_requested&&!auto_vo.empty()&&!u.pending_ticket){backend.Run(auto_vo,run_frames,u.View(),u.Model(),u.overlays,u.preview_width);vo_requested=true;u.needs_frame=false;}
         else if(u.needs_frame&&!u.pending_ticket){u.Frame(backend,s);u.needs_frame=false;}
@@ -489,16 +694,17 @@ int main(int argc,char**argv) {
       ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
       ImGui::Begin("Vision Studio shell",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
       Text("VISION STUDIO");ImGui::SameLine(180);Muted("Camera perception  /  3D inspection  /  ADAS experiments");
-      const char*pages[]={"Perception","Odometry / SLAM","Algorithm library","Experiments","Datasets"};
-      for(int i=0;i<5;++i){if(i)ImGui::SameLine();const bool selected=u.page==i;
+      const char*pages[]={"Perception","Odometry / SLAM","Algorithm library","Experiments","Datasets","Models"};
+      for(int i=0;i<6;++i){if(i)ImGui::SameLine();const bool selected=u.page==i;
         if(selected)ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});
         if(ImGui::Button(pages[i]))u.page=i;if(selected)ImGui::PopStyleColor();}
       ImGui::Separator();
-      float body=std::max(200.f,ImGui::GetContentRegionAvail().y-86);
+      float body=std::max(200.f,ImGui::GetContentRegionAvail().y-(download.phase=="idle"?86.f:112.f));
       ImGui::BeginChild("Body",{0,body},false);
       if(u.page==2)Research(u,catalog);
       else if(u.page==3)Reports(s,backend);
-      else if(u.page==4)DatasetLibrary(u,backend,s,root,datasets);
+      else if(u.page==4)DatasetLibrary(u,backend,s,settings,downloader,download,datasets);
+      else if(u.page==5)Models(u,backend,s);
       else if(ImGui::BeginTable("Workspace",3,ImGuiTableFlags_Resizable)) {
         ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthFixed,280);
         ImGui::TableSetupColumn("Camera",ImGuiTableColumnFlags_WidthStretch,1);
@@ -531,18 +737,22 @@ int main(int argc,char**argv) {
       if(!s.error.empty())ImGui::TextColored({1,.48f,.43f,1},"%s",s.error.c_str());
       else Muted(s.status);
       ImGui::SameLine();Muted("| OpenGL / "+std::string(renderer->Device()));
+      if(download.phase!="idle")ImGui::Text("Dataset %s: %s / %.1f MB",download.dataset_id.c_str(),download.phase.c_str(),download.downloaded_bytes/1e6);
       ImGui::End();
       ImGui::Render();int w=0,h=0;glfwGetFramebufferSize(window,&w,&h);renderer->BeginWindow(w,h);
       ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
       const bool requested_frame_ready=start_frame<=0||s.index==std::clamp(start_frame,0,s.source.value("count",1)-1)||!auto_vo.empty();
       const bool requested_run_ready=auto_vo.empty()||(vo_requested&&!s.runs->empty()&&s.runs->back().complete);
-      if(s.pixels&&!s.busy&&!u.pending_ticket&&!u.needs_frame&&s.error.empty()&&requested_frame_ready&&requested_run_ready)++ready_frames;else ready_frames=0;
+      const bool requested_download_ready=download_dataset.empty()||(download.complete&&!download.active&&
+        Field(s.source,"input_path")==download.result_path.u8string());
+      if(s.pixels&&!s.busy&&!u.pending_ticket&&!u.needs_frame&&s.error.empty()&&requested_frame_ready&&requested_run_ready&&requested_download_ready&&(!model_library||!s.models.empty()))++ready_frames;else ready_frames=0;
       if(quit_after>0&&ready_frames>=quit_after) {
         if(!screenshot.empty())renderer->Screenshot(screenshot,w,h);
         glfwSetWindowShouldClose(window,GL_TRUE);
       }
       if(quit_after>0&&!s.busy&&!s.error.empty())throw std::runtime_error(s.error);
-      if(quit_after>0&&glfwGetTime()-opened_at>60)throw std::runtime_error("Timed out waiting for camera/run readiness: "+s.error);
+      if(quit_after>0&&!download_dataset.empty()&&!download.active&&!download.error.empty())throw std::runtime_error(download.error);
+      if(quit_after>0&&glfwGetTime()-opened_at>(download_dataset.empty()?60:1800))throw std::runtime_error("Timed out waiting for camera/download/run readiness: "+s.error);
       glfwSwapBuffers(window);
     }
     renderer.reset();ImGui_ImplOpenGL3_Shutdown();ImGui_ImplGlfw_Shutdown();ImGui::DestroyContext();

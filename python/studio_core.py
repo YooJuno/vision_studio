@@ -54,7 +54,8 @@ def align_positions(estimate,reference,scale=False):
                     "ate_rmse":float(np.sqrt(np.mean(np.sum((aligned-b)**2,axis=1)))),
                     "rotation":r.tolist(),"translation":translation.tolist()}
 
-def read_tum(path):
+def read_tum(path,*,exact_timestamps=False):
+    """Read TUM poses; exact mode returns integer ns in the first column."""
     rows=[]
     for number,line in enumerate(Path(path).read_text().splitlines(),1):
         if not line.strip() or line.lstrip().startswith("#"):
@@ -65,6 +66,9 @@ def read_tum(path):
             raise ValueError(f"TUM row {number}: expected eight finite numbers") from error
         if len(v)!=8 or not np.isfinite(v).all():
             raise ValueError(f"TUM row {number}: expected eight finite numbers")
+        if exact_timestamps:
+            from studio_datasets import timestamp_ns
+            v[0]=timestamp_ns(line.split()[0])
         if rows and v[0]<=rows[-1][0]:
             raise ValueError("TUM timestamps must increase")
         q=np.array(v[4:])
@@ -151,10 +155,15 @@ class FileSource:
     synthetic=False
     def __init__(self,path):
         root=Path(path).expanduser().resolve()
-        from studio_datasets import detect_source
+        self.input_path=str(root)
+        from studio_datasets import detect_source,read_source_manifest,file_recorded_clock
+        directory=root if root.is_dir() else root.parent
+        self.source_manifest,self.manifest_root=read_source_manifest([directory,directory.parent,directory.parent.parent])
         self._adapter=detect_source(root)
         if self._adapter is not None:
             return
+        if self.source_manifest.get("dataset_format") in {"euroc_mav","tum_rgbd"}:
+            raise ValueError("Dataset format is incomplete: its required camera timestamp index is missing")
         self.name,self.cap,self.paths=str(root),None,[]
         self.independent_images=False
         self.vo_supported=True
@@ -164,16 +173,9 @@ class FileSource:
         self.image_camera=2
         self._next_video_index=0
         self.fps,self.times,self.timing_source=10.,None,"assumed 10 Hz"
+        self.timestamps_ns=None
+        self.clock_metadata={"timestamp_domain":"assumed_relative_time","timestamp_basis":"Assumed 10 Hz; no recorded camera clock"}
         self.calibration_source="approximate; load calibrated pinhole intrinsics for measurement"
-        directory=root if root.is_dir() else root.parent
-        self.source_manifest={}
-        for folder in [directory,directory.parent,directory.parent.parent]:
-            manifest=folder/"SOURCE.json"
-            if manifest.is_file():
-                data=json.loads(manifest.read_text())
-                if isinstance(data,dict):
-                    self.source_manifest=data
-                break
         if root.is_file() and root.suffix.lower() not in {".png",".jpg",".jpeg",".bmp",".tif",".tiff"}:
             self.cap=cv2.VideoCapture(str(root))
             if not self.cap.isOpened(): raise ValueError("Cannot open video")
@@ -181,6 +183,8 @@ class FileSource:
             fps=float(self.cap.get(cv2.CAP_PROP_FPS))
             if np.isfinite(fps) and fps>0:
                 self.fps,self.timing_source=fps,"video FPS (constant-rate assumption)"
+                self.clock_metadata={"timestamp_domain":"video_constant_rate_assumption",
+                                     "timestamp_basis":"Frame index / video FPS; no per-frame recorded camera clock"}
         else:
             if root.is_file(): self.paths=[root]
             else:
@@ -200,9 +204,20 @@ class FileSource:
                         self.paths[0].parent,self.paths[0].parent.parent]
             self.per_image_calibration=next((folder/"calib" for folder in candidates
                 if (folder/"calib"/(self.paths[0].stem+".txt")).is_file()),None)
+            if self.per_image_calibration is None and (self.source_manifest.get("dataset_format")=="kitti_object" or
+                any((folder/"calib").is_dir() and (folder/"label_2").is_dir() for folder in candidates)):
+                raise ValueError("KITTI Object import needs matching calib/<stem>.txt for every image")
             self.independent_images=self.per_image_calibration is not None
             self.independent_images|=self.source_manifest.get("independent_samples",False) is True
+            # Class-annotated still image collections have no temporal contract
+            # merely because their filenames happen to sort numerically.
+            annotation_collection=any((folder/"classes.json").is_file() and
+                any((folder/name).is_dir() for name in ["masks","labels_color","semantic_masks"])
+                for folder in [directory,directory.parent])
+            self.independent_images|=annotation_collection and self.source_manifest.get("consecutive_frames") is not True
             self.vo_supported=not self.independent_images and self.source_manifest.get("vo_supported",True) is not False
+            if self.per_image_calibration is not None and any(not (self.per_image_calibration/(path.stem+".txt")).is_file() for path in self.paths):
+                raise ValueError("KITTI Object import needs matching calib/<stem>.txt for every image")
         image=self.read(0)
         self.height,self.width=image.shape[:2]
         self.k=np.array([[max(self.width,self.height)*.9,0,self.width/2],
@@ -216,23 +231,49 @@ class FileSource:
             if (folder/"calib.txt").is_file():
                 self.load_projection(folder/"calib.txt")
                 break
-        for folder in [directory,directory.parent]:
-            for filename in ["times.txt","timestamps.txt"]:
-                f=folder/filename
-                if not f.is_file(): continue
-                try:
-                    ts=np.array([float(s) for s in f.read_text().splitlines() if s.strip()])
-                    if len(ts)==self.count and np.isfinite(ts).all() and np.all(np.diff(ts)>0):
-                        self.times,self.timing_source=ts,str(f); break
-                except ValueError: pass
-            if self.times is not None: break
+        if self.paths and not self.independent_images:
+            folders=[directory,directory.parent]
+            if self.manifest_root is not None:
+                folders.insert(0,self.manifest_root)
+            if self.paths[0].parent.name=="data" and self.paths[0].parent.parent.name.startswith("image_0"):
+                folders.insert(0,self.paths[0].parent.parent)
+            clock=file_recorded_clock(self.paths,folders,self.source_manifest,self.manifest_root,allow_subset=root.is_file())
+            if clock is not None:
+                self.timestamps_ns,self.times,self.timing_source,self.clock_metadata=clock
+                if self.count>1:
+                    self.fps=float(1e9/np.median(np.diff(self.timestamps_ns)))
         if self.independent_images:
             self.timing_source="independent sample index; not recorded time"
+            self.clock_metadata={"timestamp_domain":"independent_sample_index",
+                                 "timestamp_basis":"Independent sample index; not recorded time"}
         self.timestamps_recorded=self.times is not None and not self.independent_images
+        raw_camera_layout=bool(self.paths and self.paths[0].parent.name=="data" and
+            self.paths[0].parent.parent.name in {"image_00","image_01","image_02","image_03"})
+        raw_camera_layout|=str(self.source_manifest.get("dataset","")).startswith("KITTI Raw")
         self.dataset_format=self.source_manifest.get("dataset_format",
-            "kitti_object" if self.per_image_calibration is not None else "video" if self.cap is not None else "image_sequence")
+            "kitti_object" if self.per_image_calibration is not None else "kitti_raw" if raw_camera_layout else
+            "video" if self.cap is not None else "image_sequence")
         self.camera_view=self.source_manifest.get("camera_view","camera")
         self.vo_unavailable_reason="Independent still-image samples are not an ordered temporal VO sequence" if self.independent_images else ""
+        self.consecutive_frames=self.source_manifest.get("consecutive_frames")
+        if self.source_manifest.get("consecutive_frames") is False and not self.independent_images:
+            self.vo_supported=False
+            self.vo_unavailable_reason="Sparse example contains nonconsecutive camera frames; use a consecutive recording for VO"
+        typed_camera=self.paths and (self.paths[0].parent.name.startswith("image_") or
+            (self.paths[0].parent.name=="data" and self.paths[0].parent.parent.name.startswith("image_")))
+        if typed_camera and not self.independent_images and all(path.stem.isdigit() for path in self.paths):
+            indices=[int(path.stem) for path in self.paths]
+            if len(indices)>1 and any(b-a!=1 for a,b in zip(indices,indices[1:])):
+                self.consecutive_frames=False
+                self.vo_supported=False
+                self.vo_unavailable_reason="Camera filenames contain nonconsecutive frame indices; use a consecutive recording for VO"
+        typed_kitti=self.dataset_format=="kitti_raw" or str(self.source_manifest.get("dataset","")).startswith("KITTI Raw")
+        if typed_kitti and (self.times is None or self.calibration_source.startswith("approximate")):
+            self.vo_supported=False
+            self.vo_unavailable_reason="KITTI Raw VO requires recorded same-camera timestamps and rectified camera calibration"
+        if typed_camera and self.calibration_source.startswith("approximate"):
+            self.vo_supported=False
+            self.vo_unavailable_reason="Typed camera images need their matching camera calibration; VO disabled"
         if self.independent_images and self.calibration_source.startswith("approximate"):
             self.k=None
             self.projection=None
@@ -272,9 +313,35 @@ class FileSource:
         distortion=np.asarray(data.get("D",[]),float)
         if data.get("model","pinhole")!="pinhole" or not np.isfinite(distortion).all() or np.any(np.abs(distortion)>1e-10):
             raise ValueError("VO needs undistorted pinhole frames; undistort fisheye/distorted inputs first")
+        original=None
+        original_key=None
+        projection_keys=[key for key in data if re.fullmatch(r"P[0-3]|P_rect_0[0-3]",key)]
+        if projection_keys:
+            key=next((key for key in [f"P_rect_0{self.image_camera}",f"P{self.image_camera}"] if key in data),None)
+            if key is None:
+                raise ValueError("Calibration projection does not match the selected image camera")
+            original=np.asarray(data[key],float)
+            if original.shape!=(3,4) or not np.isfinite(original).all() or not np.allclose(original[:,:3],k,rtol=1e-10,atol=1e-10):
+                raise ValueError("Original rectified camera projection does not match K")
+            original_key=key
         self.k,self.calibration_source=k,str(path)
         self.projection=np.c_[k,k@self.label_to_image_translation]
         self.calibration_key=None
+        self.calibrated=data.get("intrinsics_calibrated",True) is True
+        self.calibration_reference=data.get("calibration_source")
+        self.original_projection=original
+        self.original_projection_key=original_key
+        self.calibration_kind=data.get("calibration_kind","dataset_rectified_projection" if projection_keys else "provided_pinhole_intrinsics")
+        # A later UI calibration import can satisfy a missing-intrinsics guard.
+        # It cannot turn independent / sparse images into a temporal recording.
+        if self.__dict__.get("vo_unavailable_reason") in {
+                "Typed camera images need their matching camera calibration; VO disabled",
+                "KITTI Raw VO requires recorded same-camera timestamps and rectified camera calibration"}:
+            typed_kitti=self.dataset_format=="kitti_raw" or str(self.source_manifest.get("dataset","")).startswith("KITTI Raw")
+            if not self.independent_images and self.consecutive_frames is not False and not (typed_kitti and self.times is None):
+                self.vo_supported=self.source_manifest.get("vo_supported",True) is not False
+                if self.vo_supported:
+                    self.vo_unavailable_reason=""
     def load_projection(self,path):
         matrices={}
         keys=(f"P{self.image_camera}",f"P_rect_0{self.image_camera}")
@@ -298,12 +365,23 @@ class FileSource:
         self.label_to_image_translation=np.linalg.solve(k,projection[:,3])
         self.calibration_source=str(path)+":"+key
         self.calibration_key=key
+        self.calibrated=True
+        self.calibration_kind="dataset_rectified_projection"
+        self.calibration_reference=self.calibration_source
+        self.original_projection=projection.copy()
+        self.original_projection_key=key
     def frame_calibration(self):
         if self._adapter is not None:
             return self._adapter.frame_calibration()
         return {"K":None if self.k is None else self.k.tolist(),
                 "projection":None if self.projection is None else self.projection.tolist(),
                 "source":self.calibration_source,"projection_key":self.calibration_key,
+                "original_K":None if self.k is None else self.k.tolist(),
+                "original_projection":None if getattr(self,"original_projection",None) is None else self.original_projection.tolist(),
+                "original_projection_key":getattr(self,"original_projection_key",None),
+                "intrinsics_calibrated":getattr(self,"calibrated",False),
+                "calibration_kind":getattr(self,"calibration_kind","approximate"),
+                "calibration_reference":getattr(self,"calibration_reference",None),
                 "width":self.width,"height":self.height,
                 "original_camera_model":"pinhole" if self.k is not None else "unknown",
                 "processed_camera_model":"pinhole" if self.k is not None else "unknown",
@@ -349,6 +427,8 @@ class FileSource:
     def timestamp_ns(self,i):
         if self._adapter is not None:
             return self._adapter.timestamp_ns(i)
+        if self.timestamps_ns is not None:
+            return int(self.timestamps_ns[i])
         return round(self.time(i)*1e9)
     def frame(self,i):
         if self._adapter is not None:
@@ -392,6 +472,8 @@ class FileSource:
         if self._adapter is not None:
             return self._adapter.dataset_metadata()
         return {"dataset_format":self.dataset_format,"camera_view":self.camera_view,
+                **self.clock_metadata,
+                "consecutive_frames":self.consecutive_frames,
                 "original_size":[self.width,self.height],"processed_size":[self.width,self.height],
                 "camera_model":"pinhole" if self.k is not None else "unknown",
                 "streams":{"rgb":{"available":True,"count":self.count,"source":"input_camera"},
@@ -400,6 +482,7 @@ class FileSource:
 
 def metadata(s):
     result={"name":s.name,"count":s.count,"fps":s.fps,"width":s.width,"height":s.height,
+            "input_path":getattr(s,"input_path",None),
             "K":None if s.k is None else s.k.tolist(),
             "calibration_source":s.calibration_source,"timing_source":s.timing_source,"synthetic":s.synthetic,
             "camera_frame":"camera_flu","box_units":"meters",

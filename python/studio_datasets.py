@@ -6,9 +6,11 @@ vehicle coordinates; raw registered depth is not passed off as rectified depth.
 """
 from __future__ import annotations
 import csv
+from datetime import datetime
 from decimal import Decimal,InvalidOperation
 import json
 from pathlib import Path
+import re
 import cv2
 import numpy as np
 
@@ -25,6 +27,140 @@ def timestamp_ns(text,integer_ns=False):
     if not -(2**63)<=value<2**63:
         raise ValueError("Timestamp exceeds signed 64-bit nanoseconds")
     return value
+
+
+def calendar_timestamp_ns(text):
+    """KITTI's timezone-free calendar clock, without inventing a UTC offset."""
+    match=re.fullmatch(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?",str(text).strip())
+    if match is None:
+        raise ValueError("KITTI timestamps must retain recorded calendar nanoseconds")
+    whole=datetime.strptime(match[1],"%Y-%m-%d %H:%M:%S")-datetime(1970,1,1)
+    return timestamp_ns((whole.days*86400+whole.seconds)*1_000_000_000+
+                        int((match[2] or "").ljust(9,"0") or "0"),True)
+
+
+def read_source_manifest(folders):
+    for folder in dict.fromkeys(Path(folder) for folder in folders):
+        path=folder/"SOURCE.json"
+        if not path.is_file():
+            continue
+        data=json.loads(path.read_text())
+        if not isinstance(data,dict):
+            raise ValueError("Dataset SOURCE.json must be an object")
+        if "complete" in data and data["complete"] is not True:
+            raise ValueError("Dataset download is incomplete; finish fetching before opening it")
+        # Managed sample manifests are written last. Recheck their cheap size /
+        # existence invariants when opened directly, outside the native catalog.
+        if data.get("complete") is True:
+            files=data.get("files")
+            if not isinstance(files,list) or not files:
+                raise ValueError("Complete dataset manifest must list its files")
+            for item in files:
+                if not isinstance(item,dict) or not isinstance(item.get("path"),str):
+                    raise ValueError("Dataset manifest file entries need relative paths")
+                relative=Path(item["path"])
+                if not relative.parts or relative.is_absolute() or ".." in relative.parts:
+                    raise ValueError("Dataset manifest paths must stay relative to the dataset")
+                # Original small examples used a cache-root-relative prefix.
+                if relative.parts[0]==folder.name:
+                    relative=Path(*relative.parts[1:])
+                actual=folder/relative
+                if not actual.is_file():
+                    raise ValueError(f"Dataset manifest file is missing: {relative}")
+                expected=item.get("bytes")
+                if expected is not None and (not isinstance(expected,int) or isinstance(expected,bool) or
+                                             expected<0 or actual.stat().st_size!=expected):
+                    raise ValueError(f"Dataset manifest file size differs: {relative}")
+        return data,folder
+    return {},None
+
+
+def file_recorded_clock(paths,folders,manifest,manifest_root,allow_subset=False):
+    """Return exact camera clocks and display times, or None for unknown timing."""
+    count=len(paths)
+    record=manifest.get("timestamps",{})
+    if not isinstance(record,dict):
+        raise ValueError("Dataset timestamps metadata must be an object")
+    stems=manifest.get("stems")
+    selection=None
+    if stems is not None:
+        if not isinstance(stems,list) or not all(isinstance(s,str) for s in stems) or len(set(stems))!=len(stems):
+            raise ValueError("Dataset manifest stems must be unique strings")
+        lookup={stem:i for i,stem in enumerate(stems)}
+        if any(path.stem not in lookup for path in paths):
+            raise ValueError("Camera images do not match the dataset timestamp stems")
+        if len(paths)!=len(stems) and not allow_subset:
+            raise ValueError("Dataset camera images are incomplete relative to manifest stems")
+        selection=[lookup[path.stem] for path in paths]
+
+    def select(values,name,numeric_stems=False):
+        if selection is not None:
+            if len(values)!=len(stems):
+                raise ValueError(f"{name} count differs from manifest stems")
+            return [values[i] for i in selection]
+        if len(values)==count:
+            return list(values)
+        if numeric_stems and all(path.stem.isdigit() for path in paths):
+            indices=[int(path.stem) for path in paths]
+            if indices and max(indices)<len(values):
+                return [values[i] for i in indices]
+        raise ValueError(f"{name} count differs from camera frames")
+
+    original=record.get("selected_original")
+    if original is not None:
+        if not isinstance(original,list):
+            raise ValueError("Dataset original timestamps must be a list")
+        original=select(original,"Original timestamp")
+    ns_path=None
+    if "ns_file" in record:
+        if manifest_root is None or not isinstance(record["ns_file"],str):
+            raise ValueError("Dataset timestamps ns_file must be a relative path")
+        ns_path=_safe_member(manifest_root,record["ns_file"])
+    else:
+        ns_path=next((Path(folder)/"timestamps_ns.txt" for folder in folders
+                      if (Path(folder)/"timestamps_ns.txt").is_file()),None)
+    stamps=None
+    if ns_path is not None:
+        values=[timestamp_ns(line,True) for line in ns_path.read_text().splitlines() if line.strip()]
+        stamps=select(values,"Integer timestamp")
+    if original is not None:
+        calendar=[calendar_timestamp_ns(value) for value in original]
+        if stamps is not None and stamps!=calendar:
+            raise ValueError("Integer camera timestamps differ from recorded original timestamps")
+        stamps=calendar
+    if stamps is not None:
+        if any(b<=a for a,b in zip(stamps,stamps[1:])):
+            raise ValueError("Camera timestamps must strictly increase")
+        relative=[stamp-stamps[0] for stamp in stamps]
+        if "relative_ns" in record:
+            if not isinstance(record["relative_ns"],list) or not all(isinstance(value,int) and not isinstance(value,bool) for value in record["relative_ns"]):
+                raise ValueError("Dataset relative timestamps must be integer nanoseconds")
+            declared=select(record["relative_ns"],"Relative timestamp")
+            # A single-file import retains its source sequence's original origin.
+            if any(int(value)-int(declared[0])!=delta for value,delta in zip(declared,relative)):
+                raise ValueError("Relative camera timestamps differ from original timestamps")
+        details={"timestamp_domain":"recorded_calendar_timezone_unspecified" if original is not None else "recorded_integer_ns_unspecified_origin",
+                 "timestamp_origin_ns":stamps[0],"relative_time_origin_ns":stamps[0],
+                 "timestamp_basis":record.get("timestamp_basis",manifest.get("timestamp_basis",record.get("basis","Recorded camera clock; timezone/origin not inferred"))),
+                 "timestamp_original":original,"original_timestamps_file":record.get("original_file")}
+        return np.asarray(stamps,np.int64),np.asarray(relative,float)/1e9,str(ns_path or "SOURCE.json original timestamps"),details
+    for folder in dict.fromkeys(Path(folder) for folder in folders):
+        for name in ["times.txt","timestamps.txt"]:
+            path=folder/name
+            if not path.is_file(): continue
+            values=[line.strip() for line in path.read_text().splitlines() if line.strip() and not line.lstrip().startswith("#")]
+            calendar=bool(values and re.match(r"\d{4}-\d{2}-\d{2} ",values[0]))
+            selected=select(values,"Camera timestamp",calendar)
+            stamps=[calendar_timestamp_ns(value) if calendar else timestamp_ns(value) for value in selected]
+            if any(b<=a for a,b in zip(stamps,stamps[1:])):
+                raise ValueError("Camera timestamps must strictly increase")
+            times=[(stamp-stamps[0])/1e9 for stamp in stamps] if calendar else [float(value) for value in selected]
+            return np.asarray(stamps,np.int64),np.asarray(times,float),str(path),{
+                "timestamp_domain":"recorded_calendar_timezone_unspecified" if calendar else "recorded_seconds_unspecified_origin",
+                "timestamp_origin_ns":stamps[0],"relative_time_origin_ns":stamps[0] if calendar else 0,
+                "timestamp_original":selected if calendar else None,
+                "timestamp_basis":"KITTI recorded wall-clock, timezone unspecified" if calendar else "Recorded numeric seconds; origin not inferred"}
+    return None
 
 
 def _safe_member(folder,name,require_file=True):
@@ -207,13 +343,7 @@ class IndexedCameraSource:
             raise ValueError(f"Cannot decode dataset image {self.paths[0]}")
         self.width,self.height=first.shape[1],first.shape[0]
         self.calibration=calibration
-        self.source_manifest={}
-        for candidate in [self.root/"SOURCE.json",self.root.parent/"SOURCE.json"]:
-            if candidate.is_file():
-                manifest=json.loads(candidate.read_text())
-                if isinstance(manifest,dict):
-                    self.source_manifest=manifest
-                break
+        self.source_manifest,_=read_source_manifest([self.root,self.root.parent])
         self.k=calibration.k if calibration is not None else None
         self.calibration_source=calibration.path if calibration is not None else "unavailable: explicit calibration.json required"
         self.vo_supported=self.k is not None and self.source_manifest.get("consecutive_frames") is not False
@@ -273,6 +403,8 @@ class EurocSource(IndexedCameraSource):
         self.primary_stream=primary
         self.camera_view=primary
         camera=self.root/primary
+        if not (camera/"data.csv").is_file() or not (camera/"sensor.yaml").is_file():
+            raise ValueError("Incomplete EuRoC camera: data.csv and sensor.yaml are required")
         self.timestamps_ns,self.paths=_image_index(camera/"data.csv",camera/"data",True,True)
         image=cv2.imread(str(self.paths[0]),cv2.IMREAD_COLOR)
         if image is None:
@@ -413,7 +545,11 @@ def detect_source(path):
     candidates=[root,root.parent,root.parent.parent]
     for candidate in candidates:
         for mav in [candidate/"mav0",candidate]:
-            if (mav/"cam0"/"data.csv").is_file() and (mav/"cam0"/"sensor.yaml").is_file():
+            camera=mav/"cam0"
+            recognizable=(camera/"data.csv").is_file() or (camera/"sensor.yaml").is_file() or (mav.name=="mav0" and camera.is_dir())
+            if recognizable:
+                if not (camera/"data.csv").is_file() or not (camera/"sensor.yaml").is_file():
+                    raise ValueError("Incomplete EuRoC camera: data.csv and sensor.yaml are required; generic camera fallback is disabled")
                 primary="cam1" if root.is_relative_to(mav) and "cam1" in root.relative_to(mav).parts else "cam0"
                 return EurocSource(mav,primary)
         if (candidate/"rgb.txt").is_file():

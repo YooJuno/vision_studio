@@ -3,6 +3,36 @@
   "checked_at": "2026-12-06",
   "datasets": [
     {
+      "id": "kitti_raw_0005_120",
+      "name": "KITTI Raw 0005 — 120 consecutive driving frames",
+      "format": "kitti_raw",
+      "task": "ordered_monocular_vo",
+      "sensors": [
+        "rectified_rgb_camera"
+      ],
+      "license": "CC BY-NC-SA3.0",
+      "license_url": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+      "homepage": "https://www.cvlibs.net/datasets/kitti/raw_data.php",
+      "sample_path": ".cache/examples/kitti_raw_0005_120",
+      "download_command": "python3 python/fetch_examples.py --dataset kitti_raw_0005_120 --max-bytes 160000000",
+      "status": "sample_available",
+      "download_supported": true,
+      "download_estimate_bytes": 120000000,
+      "default_dataset": true,
+      "sampler": "kitti_raw",
+      "notes": "120 consecutive official synced+rectified camera02 frames, suitable for actual ordered monocular VO experiments. Original full camera timestamps and daily calibration retained; exact ns sidecar, timezone unspecified. Camera-only subset has no pose/object/semantic ground truth, IMU or LiDAR payload. Byte-range sampler downloads selected archive members only, with a finite per-operation budget; interrupted completed frames are reused after CRC verification.",
+      "source": {
+        "archive_url": "https://s3.eu-central-1.amazonaws.com/avg-kitti/raw_data/2011_09_26_drive_0005/2011_09_26_drive_0005_sync.zip",
+        "archive_bytes": 645940900,
+        "archive_etag": "\"6a880679a3e3eda8a0ef83abc5354eb1-78\"",
+        "archive_camera_root": "2011_09_26/2011_09_26_drive_0005_sync/image_02/",
+        "calibration_archive_url": "https://s3.eu-central-1.amazonaws.com/avg-kitti/raw_data/2011_09_26_calib.zip",
+        "calibration_archive_root": "2011_09_26/",
+        "start_frame": 0,
+        "frame_count": 120
+      }
+    },
+    {
       "id": "camvid_samples",
       "name": "CamVid — official road segmentation samples",
       "format": "camvid",
@@ -327,7 +357,9 @@
         }
       ],
       "void_class_id": 30,
-      "palette_url": "https://mi.eng.cam.ac.uk/research/projects/VideoRec/CamVid/data/label_colors.txt"
+      "palette_url": "https://mi.eng.cam.ac.uk/research/projects/VideoRec/CamVid/data/label_colors.txt",
+      "download_supported": true,
+      "download_estimate_bytes": 2800000
     },
     {
       "id": "tum_fr1_xyz",
@@ -356,7 +388,9 @@
         "prefix_sha256": "0e661cbbd64da581b62871c2a68d16e753033184635ea30fb5247c179cde3a07",
         "archive_bytes": 448204271,
         "groundtruth_sha256": "aac0319a6ef4e1cdf61e779d2152b95aa7e9f7b1749d6d18717b43ddabffede2"
-      }
+      },
+      "download_supported": true,
+      "download_estimate_bytes": 8600000
     },
     {
       "id": "kitti_object_single",
@@ -373,7 +407,8 @@
       "sample_path": ".cache/examples/kitti_object_single",
       "download_command": "",
       "status": "sample_available",
-      "notes": "Existing local stem000013, original image_2/label_2/per-image calibration. Independent sample; VO and temporal tracking are disabled. The new downloader does not re-download this legacy fixture. No raw dataset files are bundled in Git."
+      "notes": "Existing local stem000013, original image_2/label_2/per-image calibration. Independent sample; VO and temporal tracking are disabled. The new downloader does not re-download this legacy fixture. No raw dataset files are bundled in Git.",
+      "download_supported": false
     },
     {
       "id": "kitti_raw_0005",
@@ -389,7 +424,8 @@
       "sample_path": ".cache/examples/kitti_raw_0005",
       "download_command": "",
       "status": "sample_available",
-      "notes": "Existing local 8-frame camera02 prefix (0.723s), original daily calibration and exact camera timestamps. No LiDAR, IMU or object labels in this subset. The new downloader does not re-download this legacy fixture."
+      "notes": "Existing local 8-frame camera02 prefix (0.723s), original daily calibration and exact camera timestamps. No LiDAR, IMU or object labels in this subset. The new downloader does not re-download this legacy fixture.",
+      "download_supported": false
     },
     {
       "id": "euroc_mh01",
@@ -411,7 +447,8 @@
       "source": {
         "record_url": "https://www.research-collection.ethz.ch/items/bcaf173e-5dac-484b-bc37-faf97a594f1f",
         "archive_url": "https://www.research-collection.ethz.ch/bitstreams/7b2419c1-62b5-4714-b7f8-485e5fe3e5fe/download"
-      }
+      },
+      "download_supported": false
     },
     {
       "id": "nuscenes",
@@ -430,7 +467,8 @@
       "download_command": "",
       "status": "reference",
       "notes": "Not downloaded or imported. Official devkit requires account sign-in and accepted Terms of Use. An adapter must preserve calibrated_sensor/ego_pose/sample_data time and sensor transforms, handle camera synchronization explicitly, and distinguish LiDAR segmentation from camera-pixel semantic labels.",
-      "documentation_url": "https://github.com/nutonomy/nuscenes-devkit/blob/master/README.md"
+      "documentation_url": "https://github.com/nutonomy/nuscenes-devkit/blob/master/README.md",
+      "download_supported": false
     },
     {
       "id": "argoverse2_sensor",
@@ -448,7 +486,8 @@
       "sample_path": "",
       "download_command": "",
       "status": "reference",
-      "notes": "Not downloaded or imported. Official Sensor docs describe7ring+2stereo cameras with undistorted images, intrinsics/extrinsics and 6DOF poses. Import requires original Feather calibration/annotations and ns timestamps, plus egovehicle_SE3_sensor/city_SE3_egovehicle handling. Full logs exceed the small-example transfer budget; no authenticated download was attempted."
+      "notes": "Not downloaded or imported. Official Sensor docs describe7ring+2stereo cameras with undistorted images, intrinsics/extrinsics and 6DOF poses. Import requires original Feather calibration/annotations and ns timestamps, plus egovehicle_SE3_sensor/city_SE3_egovehicle handling. Full logs exceed the small-example transfer budget; no authenticated download was attempted.",
+      "download_supported": false
     },
     {
       "id": "bdd100k",
@@ -464,7 +503,8 @@
       "sample_path": "",
       "download_command": "",
       "status": "reference",
-      "notes": "Not downloaded or imported. Useful for lane/drivable-area, semantic/instance and video tracking experiments across conditions. Obtain the chosen task split through the official distribution and retain its ontology, frame/timestamp association and ignore IDs. No metric camera calibration or 3D boxes are inferred from 2D task annotations; download authentication availability was not verified."
+      "notes": "Not downloaded or imported. Useful for lane/drivable-area, semantic/instance and video tracking experiments across conditions. Obtain the chosen task split through the official distribution and retain its ontology, frame/timestamp association and ignore IDs. No metric camera calibration or 3D boxes are inferred from 2D task annotations; download authentication availability was not verified.",
+      "download_supported": false
     },
     {
       "id": "woodscape",
@@ -481,7 +521,9 @@
       "sample_path": "",
       "download_command": "",
       "status": "reference",
-      "notes": "Not downloaded or imported. Official repository links publisher Google Drive files and a separate proprietary data license. Requires original fisheye polynomial/intrinsics/extrinsics and per-camera IDs; a pinhole K alone is insufficient. The10-class semantic mapping and instance polygons differ; nominal previous frames do not establish synchronized AVM video automatically."
+      "notes": "Not downloaded or imported. Official repository links publisher Google Drive files and a separate proprietary data license. Requires original fisheye polynomial/intrinsics/extrinsics and per-camera IDs; a pinhole K alone is insufficient. The10-class semantic mapping and instance polygons differ; nominal previous frames do not establish synchronized AVM video automatically.",
+      "download_supported": false
     }
-  ]
+  ],
+  "default_dataset": "kitti_raw_0005_120"
 }

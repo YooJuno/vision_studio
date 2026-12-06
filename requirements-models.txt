@@ -1,0 +1,6 @@
+# Optional CPU inference for SegFormer Cityscapes19 and DeepLab VOC21.
+# The default OpenCV/NumPy application does not import these at startup.
+torch>=2.6,<3
+torchvision>=0.21,<1
+transformers>=4.46,<5
+safetensors>=0.4.5,<1
