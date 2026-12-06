@@ -1,0 +1,58 @@
+name: Vision Studio macOS Screenshots
+on:
+  push:
+    branches: [verify/desktop-surround-screens]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  capture:
+    name: Capture ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, platform: macos-arm64}
+          - {runner: macos-15-intel, platform: macos-x64}
+    steps:
+      - name: Extract verified desktop package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          gh run download 47667358405 --repo "$GITHUB_REPOSITORY" --name "desktop-$PLATFORM" --dir "$RUNNER_TEMP/package"
+          ditto -x -k "$RUNNER_TEMP/package/Vision-Studio-v0.1.0-$PLATFORM.zip" "$RUNNER_TEMP/package"
+      - name: Run packaged app and capture AVM output
+        timeout-minutes: 4
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/package/Vision Studio.app/Contents"
+          export VISION_STUDIO_STATE_DIR="$RUNNER_TEMP/Surround Capture State"
+          mkdir -p "$RUNNER_TEMP/capture"
+          "$app/MacOS/vision_studio" --demo --view surround --screenshot "$RUNNER_TEMP/capture/start.ppm" --quit-after 8
+          "$app/MacOS/vision_studio" --download-dataset surround_avm_example --download-max-mb 10 --view surround --screenshot "$RUNNER_TEMP/capture/result.ppm" --quit-after 12
+          "$app/Resources/runtime/bin/python3" -I -B - "$RUNNER_TEMP/capture" "$PLATFORM" <<'PY'
+          import sys
+          from pathlib import Path
+          import cv2
+
+          directory = Path(sys.argv[1])
+          for source, suffix in (("start", "start"), ("result", "surround")):
+              image = cv2.imread(str(directory / f"{source}.ppm"))
+              if image is None or image.ndim != 3 or min(image.shape[:2]) < 480:
+                  raise SystemExit(f"{source} did not produce a full color capture")
+              if not cv2.imwrite(str(directory / f"{sys.argv[2]}-{suffix}.png"), image):
+                  raise SystemExit(f"could not write the {source} capture")
+          PY
+      - name: Upload screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: screenshots-${{ matrix.platform }}
+          path: ${{ runner.temp }}/capture/*.png
+          if-no-files-found: error
+          retention-days: 7
