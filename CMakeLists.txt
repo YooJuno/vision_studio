@@ -12,6 +12,7 @@ find_package(OpenGL REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+file(TO_CMAKE_PATH "${Python3_EXECUTABLE}" STUDIO_PYTHON_LITERAL)
 include(FetchContent)
 FetchContent_Declare(dear_imgui
   URL https://codeload.github.com/ocornut/imgui/tar.gz/f5befd2d29e66809cd1110a152e375a7f1981f06
@@ -28,7 +29,7 @@ add_executable(vision_studio src/main.cpp src/scene.cpp src/opengl_renderer.cpp 
 target_include_directories(vision_studio PRIVATE include src)
 target_link_libraries(vision_studio PRIVATE studio_imgui GLEW::GLEW nlohmann_json::nlohmann_json Threads::Threads)
 target_compile_definitions(vision_studio PRIVATE
-  STUDIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" STUDIO_PYTHON="${Python3_EXECUTABLE}")
+  STUDIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" STUDIO_PYTHON="${STUDIO_PYTHON_LITERAL}")
 if(MSVC)
   target_compile_options(vision_studio PRIVATE /W4 /utf-8)
   target_compile_definitions(vision_studio PRIVATE NOMINMAX)
@@ -42,7 +43,7 @@ add_executable(native_backend_test tests/native_backend.cpp src/model_process.cp
 target_include_directories(native_backend_test PRIVATE include src)
 target_link_libraries(native_backend_test PRIVATE nlohmann_json::nlohmann_json Threads::Threads)
 target_compile_definitions(native_backend_test PRIVATE
-  STUDIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" STUDIO_PYTHON="${Python3_EXECUTABLE}")
+  STUDIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" STUDIO_PYTHON="${STUDIO_PYTHON_LITERAL}")
 if(MSVC)
   target_compile_options(native_backend_test PRIVATE /utf-8)
   target_compile_definitions(native_backend_test PRIVATE NOMINMAX)

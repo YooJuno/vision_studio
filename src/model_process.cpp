@@ -70,10 +70,12 @@ void ModelProcess::Open(const std::filesystem::path & python,
   PROCESS_INFORMATION process{};
   const bool ok = CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, TRUE,
     CREATE_NO_WINDOW, nullptr, nullptr, &start, &process) != 0;
+  const DWORD launch_error = ok ? ERROR_SUCCESS : GetLastError();
   CloseHandle(child_in);
   CloseHandle(child_out);
   if (error != INVALID_HANDLE_VALUE) CloseHandle(error);
-  if (!ok) throw std::runtime_error("Cannot start camera Python runtime");
+  if (!ok) throw std::runtime_error("Cannot start camera Python runtime (Windows error " +
+    std::to_string(launch_error) + "): " + python.u8string());
   process_ = process.hProcess;
   CloseHandle(process.hThread);
 #else
