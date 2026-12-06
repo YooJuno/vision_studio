@@ -1,0 +1,218 @@
+"""Persistent worker: little-endian uint32 JSON size, JSON, optional RGBA bytes."""
+import json
+import struct
+import sys
+import traceback
+from pathlib import Path
+import cv2
+import numpy as np
+from studio_core import DemoSource,FileSource,VisualOdometry,metadata,corners,project,EDGES,read_tum,write_run,align_positions,quaternion
+from studio_adas import AdasRules
+from studio_tracking import CvGreedyTracker
+from studio_segmentation import PersonSegmentation,DeepLabSegmentation,install_model,colorize,valid_weights,MODEL_PATH,MODEL_SPECS,model_path
+
+def exact(stream,n):
+    blocks=[]
+    while n:
+        block=stream.read(n)
+        if not block: raise EOFError
+        blocks.append(block); n-=len(block)
+    return b"".join(blocks)
+
+class Engine:
+    def __init__(self):
+        self.source,self.vo=None,None
+        self.adas=AdasRules()
+        self.tracker=CvGreedyTracker()
+        self.segmenter=None
+        self.deeplab_segmenter=None
+        self.last_evaluated_index=None
+    def handle(self,r):
+        op=r["op"]
+        if op in {"demo","open"}:
+            new=DemoSource(r.get("scenario","drive")) if op=="demo" else FileSource(r["path"])
+            if self.source is not None and hasattr(self.source,"close"): self.source.close()
+            self.source,self.vo=new,None
+            self.adas.reset()
+            self.tracker.reset()
+            self.last_evaluated_index=None
+            return {"source":metadata(new)},None
+        if op=="import_tum":
+            units=r.get("units","arbitrary")
+            if units not in {"meters","arbitrary"}: raise ValueError("Unknown trajectory units")
+            rows=read_tum(r["path"])
+            return {"trajectory":[{"timestamp_ns":round(v[0]*1e9),"position":v[1:4],"orientation_xyzw":v[4:]} for v in rows],
+                    "units":units,"name":Path(r["path"]).stem},None
+        if op=="install_segmentation":
+            model=r.get("model","pphumanseg")
+            if model not in MODEL_SPECS:
+                raise ValueError("Unknown optional segmentation model")
+            result=install_model(model=model)
+            self.segmenter=None
+            self.deeplab_segmenter=None
+            return {"segmentation":result},None
+        if op=="segmentation_status":
+            model=r.get("model","pphumanseg")
+            if model not in MODEL_SPECS:
+                raise ValueError("Unknown optional segmentation model")
+            return {"segmentation":{"model":model,"installed":valid_weights(model_path(model),model),
+                                    "class_scope":"person/background" if model=="pphumanseg" else "VOC21; no road or lane class"}},None
+        if self.source is None: raise ValueError("Open camera data first")
+        if op=="calibration":
+            if self.source.synthetic: raise ValueError("Synthetic calibration is fixed")
+            self.source.set_calibration(r["path"]); self.vo=None
+            self.adas.reset("calibration_changed")
+            self.tracker.reset("calibration_changed")
+            self.last_evaluated_index=None
+            return {"source":metadata(self.source)},None
+        if op=="vo_start":
+            if not getattr(self.source,"vo_supported",True):
+                raise ValueError("KITTI Object images are independent samples, not an ordered temporal VO sequence")
+            self.vo=VisualOdometry(r["algorithm"],self.source.k)
+            self.adas.reset("ordered_vo_run")
+            self.tracker.reset("ordered_vo_run")
+            self.last_evaluated_index=None
+            return {"algorithm":self.vo.method,"units":"arbitrary"},None
+        if op=="vo_finish":
+            if self.vo is None or not self.vo.rows: raise ValueError("No VO run to export")
+            return {"run_path":write_run(r["path"],self.vo,self.source)},None
+        if op=="vo_align":
+            if not self.source.synthetic:
+                raise ValueError("This alignment needs the synthetic source's known camera poses")
+            if self.vo is None:
+                raise ValueError("Run VO before alignment")
+            valid=[row for row in self.vo.rows if row.get("pose_valid",False)]
+            positions=np.array([row["position"] for row in valid])
+            reference=np.array([self.source.pose(row["frame"]) for row in valid])
+            _,report=align_positions(positions,reference,scale=True)
+            rotation=np.array(report["rotation"])
+            translation=np.array(report["translation"])
+            aligned=[]
+            for row in self.vo.rows:
+                result=dict(row)
+                result["position"]=(report["scale"]*rotation@np.array(row["position"])+translation).tolist()
+                # Apply the alignment rotation to orientations as well.
+                # Native VO stores optical transforms internally; rows carry
+                # FLU quaternions, reconstructed here without an extra library.
+                x,y,z,w=row["orientation_xyzw"]
+                orientation=np.array([
+                    [1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],
+                    [2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],
+                    [2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
+                result["orientation_xyzw"]=quaternion(rotation@orientation)
+                result["units"]="meters"
+                aligned.append(result)
+            report["ate_rmse_m"]=report.pop("ate_rmse")
+            report["evaluated_frames"]=len(valid)
+            report["reference"]="synthetic_ground_truth"
+            return {"trajectory":aligned,"units":"meters","native_units":"arbitrary",
+                    "source":"offline_demo_alignment","algorithm":self.vo.method,
+                    "alignment":report},None
+        if op not in {"frame","vo_step"}: raise ValueError("Unknown operation")
+        if not isinstance(r.get("index"),int) or isinstance(r.get("index"),bool):
+            raise ValueError("Frame index must be an integer")
+        requested_view=r.get("view","rgb")
+        if requested_view not in {"rgb","segmentation"}:
+            raise ValueError("Unknown camera view")
+        if requested_view=="segmentation" and r.get("segmentation_model","annotation") not in {"annotation",*MODEL_SPECS}:
+            raise ValueError("Unknown segmentation model")
+        i=r["index"]
+        if not 0<=i<self.source.count: raise ValueError("Frame outside source")
+        image,boxes=self.source.frame(i)
+        timestamp_ns=round(self.source.time(i)*1e9)
+        result={"index":i,"timestamp_ns":timestamp_ns,"boxes":boxes,
+                "scenario":getattr(self.source,"scenario","recording"),
+                "camera_view":"front",
+                "ego_speed_mps":getattr(self.source,"ego_speed_mps",None),
+                "T_vehicle_camera_flu":getattr(self.source,"T_vehicle_camera_flu",None)}
+        if hasattr(self.source,"frame_calibration"):
+            result["camera_calibration"]=self.source.frame_calibration()
+        points=[]
+        if op=="vo_step":
+            if self.vo is None: raise ValueError("Start VO first")
+            result["pose"],points=self.vo.step(image,i,self.source.time(i))
+        if self.source.synthetic: result["ground_truth_position"]=self.source.pose(i).tolist()
+        if op=="frame" and self.last_evaluated_index!=i-1:
+            self.adas.reset("preview_seek")
+            self.tracker.reset("preview_seek")
+        if getattr(self.source,"independent_images",False):
+            self.tracker.reset("independent_images")
+            result["tracking"]=self.tracker.info("suppressed")
+        else:
+            result["tracks"],result["tracking"]=self.tracker.update(boxes,timestamp_ns,units="meters")
+        result["events"],result["event_state"]=self.adas.update(
+            timestamp_ns,boxes,result["ego_speed_mps"],result["T_vehicle_camera_flu"],
+            units="meters",source="synthetic_ground_truth" if self.source.synthetic else "ground_truth")
+        self.last_evaluated_index=i
+        if op=="vo_step":
+            # This row is also owned by vo.rows; reports keep the exact
+            # rule outputs from ordered replay, with their explicit GT source.
+            result["pose"]["events"]=result["events"]
+        if not r.get("image",True):
+            result.update({"image_bytes":0})
+            return result,None
+        result["view"]="rgb"
+        if requested_view=="segmentation":
+            model=r.get("segmentation_model","annotation")
+            if model=="annotation":
+                mask,information=self.source.semantic_mask(i)
+            elif model in {"pphumanseg","deeplabv3_mobilenet"}:
+                try:
+                    if model=="pphumanseg":
+                        if self.segmenter is None:
+                            self.segmenter=PersonSegmentation()
+                        mask,information=self.segmenter.predict(image)
+                    else:
+                        if self.deeplab_segmenter is None:
+                            self.deeplab_segmenter=DeepLabSegmentation()
+                        mask,information=self.deeplab_segmenter.predict(image)
+                except (ValueError,OSError,cv2.error,RuntimeError,ImportError) as error:
+                    mask,information=None,{"kind":"prediction","source":model,
+                                           "available":False,"error":str(error)}
+            else:
+                raise ValueError("Unknown segmentation model")
+            if mask is not None:
+                image,information=colorize(image,mask,information)
+                result["view"]="segmentation"
+            else:
+                information["available"]=False
+            result["segmentation"]=information
+        if r.get("overlays",True):
+            for point in points[:400]: cv2.circle(image,tuple(np.asarray(point,dtype=int)),2,(155,225,100),-1)
+            for box in boxes:
+                uv,valid=self.source.project_box(box) if hasattr(self.source,"project_box") else project(corners(box),self.source.k)
+                for a,b in EDGES:
+                    if valid[a] and valid[b]: cv2.line(image,tuple(uv[a].astype(int)),tuple(uv[b].astype(int)),(225,207,75),2)
+                if valid.all():
+                    x,y=np.min(uv,axis=0).astype(int)
+                    cv2.putText(image,"GT "+box["class_name"],(max(0,x),max(20,y-8)),cv2.FONT_HERSHEY_SIMPLEX,.5,(225,207,75),1,cv2.LINE_AA)
+        scale=min(1.,960/image.shape[1])
+        if scale!=1: image=cv2.resize(image,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
+        rgba=cv2.cvtColor(image,cv2.COLOR_BGR2RGBA)
+        result.update({"width":rgba.shape[1],"height":rgba.shape[0],"image_bytes":rgba.nbytes})
+        return result,rgba.tobytes()
+
+def main():
+    engine=Engine(); inp,out=sys.stdin.buffer,sys.stdout.buffer
+    while True:
+        try:
+            size,=struct.unpack("<I",exact(inp,4))
+            if not 0<size<=1024*1024: raise ValueError("Invalid request size")
+            payload=exact(inp,size)
+        except EOFError: return
+        except ValueError as error:
+            print(str(error),file=sys.stderr)
+            return
+        try:
+            request=json.loads(payload)
+            if not isinstance(request,dict):
+                raise ValueError("Request must be a JSON object")
+            response,pixels=engine.handle(request); response["ok"]=True
+        except Exception as error:
+            traceback.print_exc(file=sys.stderr); response,pixels={"ok":False,"error":str(error)},None
+        payload=json.dumps(response,allow_nan=False).encode()
+        out.write(struct.pack("<I",len(payload))); out.write(payload)
+        if pixels is not None: out.write(pixels)
+        out.flush()
+
+if __name__=="__main__": main()

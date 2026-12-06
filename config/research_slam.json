@@ -1,0 +1,493 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-12-06",
+  "scope": "Primary-source research catalog, not an installed engine registry. Year is the cited venue/release year or the initial preprint year where no venue is used.",
+  "algorithms": [
+    {
+      "id": "orb_slam3",
+      "name": "ORB-SLAM3",
+      "task": "slam",
+      "year": 2021,
+      "paper_url": "https://arxiv.org/abs/2007.11898",
+      "code_url": "https://github.com/UZ-SLAMLab/ORB_SLAM3",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono",
+        "stereo",
+        "rgbd",
+        "mono_imu",
+        "stereo_imu"
+      ],
+      "scale": "mode_dependent",
+      "loop_closure": "built_in",
+      "hardware": "CPU-oriented C++/OpenCV/Eigen/Pangolin; official examples primarily Ubuntu. Native Windows/macOS engine builds are not verified by this Studio.",
+      "weights": {
+        "availability": "vocabulary_required",
+        "bundled": false,
+        "notes": "No neural detector checkpoint. The upstream ORB vocabulary and per-rig calibration are required."
+      },
+      "license": "GPL-3.0",
+      "license_url": "https://github.com/UZ-SLAMLab/ORB_SLAM3/blob/master/LICENSE",
+      "notes": [
+        "Monocular RGB is up to scale. Stereo/RGB-D or properly initialized inertial profiles provide metric-scale constraints.",
+        "Supports pinhole and fisheye models, map reuse and relocalization. ROS examples are optional.",
+        "A useful classical SLAM baseline; preserve the selected sensor profile when comparing runs."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "openvins",
+      "name": "OpenVINS",
+      "task": "visual_inertial_odometry",
+      "year": 2020,
+      "paper_url": "https://pgeneva.com/downloads/papers/Geneva2020ICRA.pdf",
+      "code_url": "https://github.com/rpng/open_vins",
+      "sensors": [
+        "camera",
+        "imu"
+      ],
+      "input_modes": [
+        "mono_imu",
+        "stereo_imu",
+        "multi_camera_imu"
+      ],
+      "scale": "metric",
+      "loop_closure": "extension_only",
+      "hardware": "CPU-oriented C++ MSCKF estimator; ROS-free and ROS workflows documented upstream. No Studio engine build performed.",
+      "weights": {
+        "availability": "not_required",
+        "bundled": false,
+        "notes": "Classical feature tracking and inertial estimation; no pretrained neural weights."
+      },
+      "license": "GPL-3.0",
+      "license_url": "https://github.com/rpng/open_vins/blob/master/LICENSE",
+      "notes": [
+        "Camera/IMU extrinsics, time offset and noise parameters matter; inertial scale initialization needs informative motion.",
+        "The standard estimator is VIO with sparse SLAM features. Global loop closure is a separate extension, not a default full-SLAM promise.",
+        "Suitable for comparing latency, consistency, ATE/RPE and tracking loss on EuRoC/TUM-VI-style data."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "vins_fusion",
+      "name": "VINS-Fusion",
+      "task": "visual_inertial_odometry",
+      "year": 2019,
+      "paper_url": "https://arxiv.org/abs/1708.03852",
+      "code_url": "https://github.com/HKUST-Aerial-Robotics/VINS-Fusion",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "stereo",
+        "mono_imu",
+        "stereo_imu",
+        "stereo_gps"
+      ],
+      "scale": "metric",
+      "loop_closure": "optional_module",
+      "hardware": "CPU C++ optimizer with Ceres/OpenCV; upstream ROS1/Ubuntu and Docker examples. Sensor and platform adapters are required.",
+      "weights": {
+        "availability": "not_required",
+        "bundled": false,
+        "notes": "No pretrained neural weights; loop-fusion vocabulary is separate runtime data."
+      },
+      "license": "GPL-3.0",
+      "license_url": "https://github.com/HKUST-Aerial-Robotics/VINS-Fusion/blob/master/LICENCE",
+      "notes": [
+        "At least stereo calibration or camera+IMU is needed; this is not an RGB-only monocular profile.",
+        "The linked paper is the related VINS-Mono work. Upstream explicitly states its papers do not exactly describe all VINS-Fusion code.",
+        "Loop fusion is optional. KITTI odometry results without loop fusion and full-SLAM results must be reported separately."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "dso",
+      "name": "Direct Sparse Odometry",
+      "task": "visual_odometry",
+      "year": 2016,
+      "paper_url": "https://arxiv.org/abs/1607.02565",
+      "code_url": "https://github.com/JakobEngel/dso",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono"
+      ],
+      "scale": "arbitrary",
+      "loop_closure": "none",
+      "hardware": "CPU C++/Eigen/SuiteSparse; optional Pangolin viewer. No GPU checkpoint required.",
+      "weights": {
+        "availability": "not_required",
+        "bundled": false,
+        "notes": "No learned weights. Geometric and photometric calibration are runtime inputs."
+      },
+      "license": "GPL-3.0",
+      "license_url": "https://github.com/JakobEngel/dso/blob/master/LICENSE",
+      "notes": [
+        "Direct photometric VO rather than feature-descriptor matching; records camera response, vignette and exposure calibration.",
+        "Monocular translation has no sensor-observable metric scale.",
+        "Useful as a direct-method baseline; do not label upstream DSO as loop-closing SLAM."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "droid_slam",
+      "name": "DROID-SLAM",
+      "task": "slam",
+      "year": 2021,
+      "paper_url": "https://arxiv.org/abs/2108.10869",
+      "code_url": "https://github.com/princeton-vl/DROID-SLAM",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono",
+        "stereo",
+        "rgbd"
+      ],
+      "scale": "mode_dependent",
+      "loop_closure": "global_bundle_adjustment",
+      "hardware": "Official inference requires CUDA and reports at least 11 GB GPU memory for demos; some evaluation datasets require 24 GB. Not a verified native macOS engine.",
+      "weights": {
+        "availability": "public_upstream",
+        "bundled": false,
+        "notes": "The official README links droid.pth and a download script. Check checkpoint and dependency notices separately from the code license."
+      },
+      "license": "BSD-3-Clause",
+      "license_url": "https://github.com/princeton-vl/DROID-SLAM/blob/main/LICENSE",
+      "notes": [
+        "Learned dense correspondence and dense bundle adjustment; the global backend is not the same interface as a separate VPR loop-closure module.",
+        "Monocular scale remains ambiguous; stereo/depth profiles provide additional scale information.",
+        "Keep visualization GPU load and asynchronous/multi-GPU settings in the run manifest when comparing timing."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "dpvo",
+      "name": "Deep Patch Visual Odometry",
+      "task": "visual_odometry",
+      "year": 2023,
+      "paper_url": "https://arxiv.org/abs/2208.04726",
+      "code_url": "https://github.com/princeton-vl/DPVO",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono"
+      ],
+      "scale": "arbitrary",
+      "loop_closure": "disabled_in_vo_profile",
+      "hardware": "PyTorch with CUDA extensions; official setup tested Ubuntu 20/22 and CUDA 11/12. Memory depends on image size and patch/window settings.",
+      "weights": {
+        "availability": "public_upstream",
+        "bundled": false,
+        "notes": "Official download_models_and_data.sh provides model archives. Weights are not bundled or downloaded by this catalog."
+      },
+      "license": "MIT",
+      "license_url": "https://github.com/princeton-vl/DPVO/blob/main/LICENSE",
+      "notes": [
+        "Sparse learned patch tracking and bundle adjustment; use the VO profile with loop closures disabled.",
+        "The same repository also contains DPV-SLAM. Record configuration flags so the two profiles are not confused.",
+        "No metric scale is guaranteed from monocular video alone."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "dpv_slam",
+      "name": "Deep Patch Visual SLAM",
+      "task": "slam",
+      "year": 2024,
+      "paper_url": "https://arxiv.org/abs/2408.01654",
+      "code_url": "https://github.com/princeton-vl/DPVO",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono"
+      ],
+      "scale": "arbitrary",
+      "loop_closure": "optional_neural_and_classical",
+      "hardware": "CUDA/PyTorch patch-based system. The paper reports 5–7 GB memory for its tested setup; this is an author result, not a Studio minimum or benchmark.",
+      "weights": {
+        "availability": "public_upstream",
+        "bundled": false,
+        "notes": "Uses the official DPVO/DPV-SLAM repository model downloads; classical loop closure requires additional DBoW/OpenCV setup."
+      },
+      "license": "MIT (repository code; bundled dependencies retain their licenses)",
+      "license_url": "https://github.com/princeton-vl/DPVO/blob/main/LICENSE",
+      "notes": [
+        "Two loop-closure mechanisms extend DPVO. Upstream exposes LOOP_CLOSURE and CLASSIC_LOOP_CLOSURE switches.",
+        "A practical learned-SLAM comparison for the speed-first track, after CUDA runtime compatibility is verified.",
+        "Report memory, latency tails, dropped input and loop corrections alongside ATE."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "mast3r_slam",
+      "name": "MASt3R-SLAM",
+      "task": "slam",
+      "year": 2025,
+      "paper_url": "https://arxiv.org/abs/2412.12392",
+      "code_url": "https://github.com/rmurai0610/MASt3R-SLAM",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono",
+        "mono_known_calibration"
+      ],
+      "scale": "learned_prior_not_guaranteed_metric",
+      "loop_closure": "built_in",
+      "hardware": "CUDA/PyTorch and compiled components. Upstream experiments use RTX 4090; this is not a stated minimum. Ubuntu primary, WSL branch documented.",
+      "weights": {
+        "availability": "public_upstream",
+        "bundled": false,
+        "notes": "MASt3R metric and retrieval checkpoints are linked by upstream; their separate NAVER CHECKPOINTS_NOTICE applies."
+      },
+      "license": "CC-BY-NC-SA-4.0 (repository code)",
+      "license_url": "https://github.com/rmurai0610/MASt3R-SLAM/blob/main/LICENSE.md",
+      "notes": [
+        "Dense pointmap tracking, fusion, global optimization and loop closure with 3D reconstruction priors.",
+        "A learned metric prior is not a physical scale measurement; preserve explicit scale/alignment status.",
+        "Useful for dense map inspection and in-the-wild camera tests; it has not been installed by Vision Studio."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "vggt_slam_1",
+      "name": "VGGT-SLAM 1.0",
+      "task": "slam",
+      "year": 2025,
+      "paper_url": "https://arxiv.org/abs/2505.12549",
+      "code_url": "https://github.com/MIT-SPARK/VGGT-SLAM/tree/version1.0",
+      "code_ref": "version1.0",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono"
+      ],
+      "scale": "projective_or_scale_ambiguous",
+      "loop_closure": "built_in",
+      "hardware": "Python/CUDA/PyTorch with VGGT and GTSAM dependencies. GPU memory varies with submap size; no Studio measurement.",
+      "weights": {
+        "availability": "public_upstream",
+        "bundled": false,
+        "notes": "Uses upstream VGGT checkpoint downloads. VGGT has its own license; the SLAM repository BSD license does not replace model terms."
+      },
+      "license": "BSD-2-Clause (SLAM code); separate VGGT model license",
+      "license_url": "https://github.com/MIT-SPARK/VGGT-SLAM/blob/version1.0/LICENSE",
+      "notes": [
+        "The original release aligns dense submaps on SL(4), with an optional Sim(3) mode.",
+        "Keep this reference on version1.0: current main is 2.0 and must not be silently substituted.",
+        "A useful projective-reconstruction baseline; do not compare raw projective coordinates as meter-valued poses."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "vggt_slam_2",
+      "name": "VGGT-SLAM 2.0",
+      "task": "slam",
+      "year": 2026,
+      "paper_url": "https://arxiv.org/abs/2601.19887",
+      "code_url": "https://github.com/MIT-SPARK/VGGT-SLAM",
+      "code_ref": "main",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono",
+        "online_rgb"
+      ],
+      "scale": "learned_prior_not_guaranteed_metric",
+      "loop_closure": "built_in",
+      "hardware": "CUDA/PyTorch plus VGGT/GTSAM stack. The paper demonstrates onboard Jetson Thor; upstream real-time code exists. No cross-platform native engine guarantee.",
+      "weights": {
+        "availability": "public_upstream",
+        "bundled": false,
+        "notes": "VGGT plus retrieval dependencies are downloaded upstream. Optional open-set object detection also uses SAM 3 and Perception Encoder, under their own terms."
+      },
+      "license": "BSD-2-Clause (SLAM code); separate model/dependency licenses",
+      "license_url": "https://github.com/MIT-SPARK/VGGT-SLAM/blob/main/LICENSE",
+      "notes": [
+        "RSS 2026; new factor-graph design addresses projective drift and planar degeneracy, with attention-assisted loop verification.",
+        "Official repository reports a January 2026 release and June 2026 online/visualizer updates.",
+        "This is a reference-only research entry, including its optional 3D open-set detection capability."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "vggt_slam_pp",
+      "name": "VGGT-SLAM++",
+      "task": "slam",
+      "year": 2026,
+      "paper_url": "https://arxiv.org/abs/2604.06830",
+      "code_url": "https://github.com/Leopardise/vggt-slam-pp",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono"
+      ],
+      "scale": "learned_prior_not_guaranteed_metric",
+      "loop_closure": "retrieval_and_sim3_backend",
+      "hardware": "Python/PyTorch with VGGT and DINOv2; setup uses CUDA-oriented dependencies. Dense map and embedding storage must be budgeted; no verified local memory minimum.",
+      "weights": {
+        "availability": "public_upstream",
+        "bundled": false,
+        "notes": "No custom trained VGGT-SLAM++ weights. Setup obtains off-the-shelf VGGT-1B and DINOv2 checkpoints."
+      },
+      "license": "BSD-2-Clause (code including attributed VGGT-SLAM portions); separate model terms",
+      "license_url": "https://github.com/Leopardise/vggt-slam-pp/blob/main/LICENSE",
+      "notes": [
+        "CVPRW 2026 public release; DEM-based covisibility and AnyLoc-style place retrieval feed a corrective Sim(3) backend.",
+        "The front-end is derived from VGGT-SLAM. The released backend and its data interfaces require an adapter.",
+        "Treat claimed paper throughput and map accuracy as upstream experiment results, not as Studio measurements."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "foundation_vio",
+      "name": "FoundationVIO",
+      "task": "visual_inertial_odometry",
+      "year": 2026,
+      "paper_url": "https://arxiv.org/abs/2610.14951",
+      "code_url": "https://github.com/ori-drs/FoundationVIO",
+      "sensors": [
+        "camera",
+        "imu"
+      ],
+      "input_modes": [
+        "camera_imu",
+        "camera_imu_loop_closure"
+      ],
+      "scale": "metric_with_inertial_initialization",
+      "loop_closure": "optional",
+      "hardware": "Official README: tested CUDA 12.8 with more than 12 GB VRAM; Python/Pixi model runtime and factor-graph optimizer. No local engine installation.",
+      "weights": {
+        "availability": "public_upstream",
+        "bundled": false,
+        "notes": "Default DA3/DINOv2/SALAD weights download upstream on first run. DA3 Giant/Large are CC-BY-NC-4.0; VGGT-Omega has FAIR Noncommercial Research terms."
+      },
+      "license": "GPL-3.0 (code); separate noncommercial default model licenses",
+      "license_url": "https://github.com/ori-drs/FoundationVIO/blob/main/LICENSE",
+      "notes": [
+        "October 2026 preprint. Inertial constraints enforce metric scale on feed-forward geometry batches.",
+        "The upstream code supports odometry-only and loop-closing modes and evaluates camera/IMU/base frame transforms explicitly.",
+        "An advanced comparison after timestamp/extrinsic validation; learned geometry alone must not be labeled physically metric."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "cuvslam",
+      "name": "NVIDIA cuVSLAM",
+      "task": "slam",
+      "year": 2025,
+      "paper_url": "https://arxiv.org/abs/2506.04359",
+      "code_url": "https://github.com/nvidia-isaac/cuVSLAM",
+      "sensors": [
+        "camera"
+      ],
+      "input_modes": [
+        "mono",
+        "rgbd",
+        "overlapping_multi_camera",
+        "stereo_imu",
+        "multisensor"
+      ],
+      "scale": "mode_dependent",
+      "loop_closure": "built_in",
+      "hardware": "Official runtime/builds target Ubuntu/NVIDIA platforms, CUDA 12/13 and Jetson variants. Optional AnyLoc place recognition uses TensorRT. Native macOS/Windows engine use is not asserted.",
+      "weights": {
+        "availability": "optional_public_upstream",
+        "bundled": false,
+        "notes": "Classical tracking modes do not require a learned detector. Optional AnyLoc global localization builds a DINOv2/VLAD TensorRT engine."
+      },
+      "license": "NVIDIA Community License (NVIDIA-platform terms)",
+      "license_url": "https://github.com/nvidia-isaac/cuVSLAM/blob/main/LICENSE",
+      "notes": [
+        "Current upstream includes mono, RGB-D, overlapping multi-camera, stereo-inertial and multisensor profiles; record the exact released version.",
+        "Mono is scale-ambiguous; depth or calibrated overlapping cameras provide metric constraints.",
+        "Useful as a low-latency NVIDIA-worker reference; Studio GUI portability does not imply engine portability."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    },
+    {
+      "id": "fast_livo2",
+      "name": "FAST-LIVO2",
+      "task": "lidar_inertial_visual_odometry",
+      "year": 2024,
+      "paper_url": "https://arxiv.org/abs/2408.14035",
+      "code_url": "https://github.com/hku-mars/FAST-LIVO2",
+      "sensors": [
+        "camera",
+        "lidar",
+        "imu"
+      ],
+      "input_modes": [
+        "lidar_camera_imu"
+      ],
+      "scale": "metric",
+      "loop_closure": "not_core_odometry",
+      "hardware": "CPU-oriented C++/PCL/Eigen/OpenCV with upstream ROS1/Ubuntu examples; the companion resource-constrained-platform paper is linked by the authors.",
+      "weights": {
+        "availability": "not_required",
+        "bundled": false,
+        "notes": "No pretrained neural weights for the core direct odometry estimator."
+      },
+      "license": "GPL-2.0",
+      "license_url": "https://github.com/hku-mars/FAST-LIVO2/blob/main/LICENSE",
+      "notes": [
+        "Included as the future LiDAR/Vision Studio fusion bridge, not as a camera-only method.",
+        "Needs LiDAR-camera-IMU extrinsics and synchronized sensor timing; colored maps and odometry should retain sensor provenance.",
+        "Companion 2025 resource-constrained study: https://arxiv.org/abs/2501.13876. No global loop-closure promise is made for the core estimator."
+      ],
+      "status": "reference",
+      "installed": false,
+      "executable": false,
+      "checked_at": "2026-12-06"
+    }
+  ]
+}

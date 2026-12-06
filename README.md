@@ -1,0 +1,118 @@
+# Vision Studio
+
+**주행 영상을 열고, 3D 공간에서 인식 결과와 이동 궤적을 확인하는 개발 스튜디오.**
+
+카메라 중심의 자율주행 인지·위치 추정 실험을 위한 초기 데스크톱 프로젝트다. Windows, macOS, Ubuntu를 대상으로 C++17·OpenGL·Dear ImGui 화면과 별도 Python 처리 프로세스를 사용한다. 그래픽 자원과 그리기는 렌더러 계층에 두고, 데이터와 알고리즘 결과는 그래픽 API와 독립적으로 관리한다.
+
+![합성 카메라 영상과 정답 3D 박스를 같은 프레임에서 확인하는 Vision Studio 실행 화면](docs/images/vision-studio.png)
+
+위 화면은 macOS에서 실행한 개발 빌드다. 영상·박스는 생성한 합성 정답이며, 학습 기반 3D 검출이나 SLAM 지도 복원 결과가 아니다.
+
+## 첫 버전의 범위
+
+| 작업 | 제공 범위 |
+| --- | --- |
+| 입력 | 동영상, 이미지 시퀀스, KITTI 카메라 폴더, 보정값과 시간 정보 |
+| 카메라·3D 확인 | 같은 프레임의 영상과 카메라 좌표계 3D 박스, 시점 회전과 탑뷰 |
+| 정답 라벨 | 합성 예제와 KITTI 3D 정답 박스 표시. 정답과 모델 예측을 구분 |
+| Visual odometry | ORB 또는 KLT 대응점 + essential matrix를 사용하는 두 가지 실행 가능한 기준선 |
+| 영상 분할 | 선택형 PPHumanSeg·DeepLabV3 MobileNetV3 CPU 추론, 합성·가져온 정답 마스크와 예측의 구분 |
+| 객체 추적 | 제공된 3D 박스의 CV-greedy 연관과 생성한 ID. 원본 박스의 정답 ID를 추적 결과로 사용하지 않음 |
+| 궤적 | TUM 형식 불러오기·내보내기, 알고리즘별 궤적과 실행 기록 |
+| 실험 기록 | 입력, 보정·시간 정보, 프레임별 상태와 처리 시간, 거리 단위가 포함된 실행 manifest |
+
+기본 합성 장면의 박스와 카메라 위치는 **생성한 정답 데이터**다. 학습 모델의 검출 결과나 SLAM이 복원한 지도처럼 표시하지 않는다. 실제 이미지의 3D 박스는 입력에 해당 정답 라벨이 있을 때만 나타난다.
+
+내장 VO는 단안의 상대 이동을 추정하는 기준선이다. 이동 거리의 단위는 **arbitrary**이며, 실제 미터 단위의 거리나 완성된 SLAM 결과로 취급하지 않는다. 루프 클로저와 재위치 인식은 내장 VO에 포함되어 있지 않다.
+
+## SLAM·오돔 확장
+
+[알고리즘 목록](config/algorithms.json)은 내장 VO, 외부 엔진, 궤적 가져오기를 구분한다.
+
+- **내장:** ORB VO, KLT VO
+- **외부 엔진 연결 대상:** ORB-SLAM3, OpenVINS, VINS-Fusion, DSO
+- **결과 가져오기:** 바퀴 오돔 등을 TUM 궤적으로 가져오기
+
+외부 엔진은 별도로 설치·설정해야 한다. 목록에 이름이 있다는 이유로 설치되었거나 실행 검증된 엔진으로 표시하지 않는다. 스테레오, IMU, 카메라 모델, 실제 거리 스케일은 엔진과 설정에 따라 달라진다.
+
+ADAS 합성 예제는 일반 주행, 앞차 출발, 후방 접근 장면을 제공한다. 기본 이벤트 규칙은 유효한 미터 단위 객체 상태·자차 상태·외부 보정을 요구한다. 앞차 출발은 정지 상태와 동일 객체의 지속 관측을, 후방 접근은 양의 접근 속도와 TTC·지속 조건을 확인한다. 후방 접근 경고는 실제 충돌 확인을 뜻하지 않는다. 합성 시나리오의 규칙 동작과 실제 주행 영상의 인식·경보 성능은 따로 검증한다.
+
+## 분할과 추적
+
+- **PPHumanSeg:** 사람과 배경을 나누는 2클래스 분할. 도로·차선·차량 의미 클래스를 제공하지 않는다.
+- **DeepLabV3 MobileNetV3:** 배경과 VOC 20종의 총 21클래스 분할. 이 체크포인트에는 도로·차선 클래스가 없다.
+- **정답 마스크:** 합성 장면이나 입력에서 제공한 마스크다. 모델 예측으로 표시하지 않는다.
+- **기본 추적:** 제공된 정답 박스에서 자체 ID를 연관하는 초기 비교 도구다. 학습 기반 검출기가 없으며 자차 이동을 보상하지 않은 카메라 상대 속도다.
+
+선택형 분할 모델은 공식 원본 URL과 SHA-256으로 확인해 별도 캐시에 설치한다.
+
+~~~sh
+.venv/bin/python python/setup_segmentation.py --model pphumanseg
+.venv/bin/python python/setup_segmentation.py --model deeplabv3_mobilenet
+~~~
+
+DeepLab은 추가 PyTorch·torchvision 환경이 필요하다. 현재 실행 검증 대상은 CPU이며 CUDA·MPS 실행을 검증한 것처럼 표시하지 않는다.
+
+## 논문과 알고리즘 예제
+
+[연구 카탈로그](docs/research-perception.md)는 2026-12-06에 공식 논문·작성자 코드·모델 카드를 확인한 예제를 모은다. 2D/3D 검출, BEV·occupancy, 차선·주행 가능 영역, 깊이, semantic·instance·panoptic·video 분할과 추적을 포함한다. 최신 연구와 재현 가능한 기준선을 함께 두며, 카탈로그에 등재된 것과 이 앱에서 설치·실행·평가한 상태를 구분한다.
+
+## 빌드와 실행
+
+CMake 3.20 이상, C++17 컴파일러, OpenGL 3.2 코어 프로파일을 지원하는 드라이버, Python 환경이 필요하다. 처음 구성할 때 고정된 Dear ImGui 소스를 다운로드한다.
+
+### Ubuntu
+
+~~~sh
+sudo apt update
+sudo apt install cmake g++ libglfw3-dev libglew-dev nlohmann-json3-dev python3-venv
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+cmake --build build --parallel
+./build/vision_studio --demo
+~~~
+
+### macOS
+
+~~~sh
+brew install cmake glfw glew nlohmann-json
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+cmake --build build --parallel
+./build/vision_studio --demo
+~~~
+
+Windows는 Visual Studio의 C++ 빌드 도구와 고정된 vcpkg baseline을 사용한다. [Windows 빌드와 공통 실행 방법](docs/building.md)을 참고한다.
+
+현재 산출물은 소스 체크아웃과 Python 환경을 사용하는 개발용 빌드다. 독립 실행 설치 패키지와는 구분한다.
+
+## 데이터와 보정
+
+자기 영상이나 이미지 폴더를 열 수 있다. KITTI 카메라 데이터에서는 이미지 폴더, 카메라 보정 파일, 대응하는 3D 라벨을 함께 사용한다. 데이터셋마다 이미지·라벨·보정 파일 구성이 다르므로 [입력과 좌표계](docs/data-contract.md)를 먼저 확인한다.
+
+보정 파일을 찾지 못한 입력에는 근사 내부 파라미터라는 상태를 표시한다. 측정과 비교에는 해당 해상도에서 보정한 핀홀 카메라 파라미터를 제공한다. 현재 VO 입력은 왜곡을 제거한 핀홀 영상이다.
+
+실제 데이터셋과 모델 가중치는 저장소에 포함하지 않는다. [KITTI](https://www.cvlibs.net/datasets/kitti/)와 [nuScenes](https://www.nuscenes.org/) 등은 각각의 원본 데이터 이용 조건을 따른다.
+
+## 검증
+
+~~~sh
+ctest --test-dir build --output-on-failure
+~~~
+
+[Native CI](.github/workflows/native.yml)는 Ubuntu·macOS·Windows에서 빌드와 Python 테스트를 실행한다. Linux에서는 Xvfb 환경의 앱 시작·화면 캡처도 확인한다. CI 정의가 있다는 사실과 각 운영체제에서 검증이 통과했다는 사실은 구분한다.
+
+[성능 측정 기준](docs/performance.md)은 뷰어 FPS, 처리 시간, 전체 지연을 따로 기록한다. 그래픽 API 이름만으로 다른 구현보다 빠르다고 주장하지 않는다.
+
+## 구조와 다음 단계
+
+- [LiDAR Studio와의 통합 경계](docs/integration.md)
+- [데이터·좌표계·궤적 계약](docs/data-contract.md)
+- [빌드와 실행](docs/building.md)
+- [성능 측정](docs/performance.md)
+
+서라운드 뷰 보정·합성, 학습 기반 3D 검출·차선·주행 가능 영역, 외부 SLAM 엔진별 실행 검증, ADAS 시나리오 평가를 단계적으로 연결한다. 차량 제어와 완성된 자율주행 시스템은 이 첫 버전의 제공 범위에 포함하지 않는다.
+
+원본 Studio 코드는 [MIT](LICENSE)다. 외부 구성 요소와 엔진·데이터·가중치의 이용 조건은 [third-party notices](THIRD_PARTY_NOTICES.md)에 구분해 기록한다.

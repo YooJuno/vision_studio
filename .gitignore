@@ -1,0 +1,11 @@
+/build*/
+/.cache/
+/.venv/
+/.DS_Store
+__pycache__/
+*.pyc
+/runs/
+/data/
+/imgui.ini
+/worker.log
+/.ci-vcpkg/

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "algorithms": [
+    {"id":"orb_vo","name":"ORB + essential matrix VO","kind":"visual_odometry","runtime":"builtin","sensors":["camera"],"scale":"arbitrary","ordered_frames":true,"loop_closure":false},
+    {"id":"klt_vo","name":"KLT + essential matrix VO","kind":"visual_odometry","runtime":"builtin","sensors":["camera"],"scale":"arbitrary","ordered_frames":true,"loop_closure":false},
+    {"id":"orb_slam3","name":"ORB-SLAM3","kind":"slam","runtime":"external","sensors":["camera"],"profiles":["mono","stereo","mono_imu","stereo_imu","rgbd"],"configured":false,"command":[],"upstream":"https://github.com/UZ-SLAMLab/ORB_SLAM3","license":"GPL-3.0"},
+    {"id":"openvins","name":"OpenVINS","kind":"visual_inertial_odometry","runtime":"external","sensors":["camera","imu"],"configured":false,"command":[],"upstream":"https://github.com/rpng/open_vins","license":"GPL-3.0"},
+    {"id":"vins_fusion","name":"VINS-Fusion","kind":"visual_inertial_odometry","runtime":"external","sensors":["camera"],"profiles":["stereo","mono_imu","stereo_imu"],"configured":false,"command":[],"upstream":"https://github.com/HKUST-Aerial-Robotics/VINS-Fusion","license":"GPL-3.0"},
+    {"id":"dso","name":"DSO","kind":"visual_odometry","runtime":"external","sensors":["camera"],"configured":false,"command":[],"upstream":"https://github.com/JakobEngel/dso","license":"GPL-3.0"},
+    {"id":"wheel_odometry","name":"Wheel odometry (TUM import)","kind":"wheel_odometry","runtime":"import","sensors":["wheel_pose"],"scale":"meters"}
+  ]
+}

@@ -1,0 +1,771 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-12-06",
+  "catalog_role": "Research references and optional adapter examples; not an installed-model registry",
+  "methodology": "Official papers, author code repositories and model cards were checked. No benchmark numbers are imported as local performance claims, and large checkpoints were not downloaded.",
+  "algorithms": [
+    {
+      "id": "ov_deim",
+      "name": "OV-DEIM",
+      "task": "object_detection_2d",
+      "year": 2026,
+      "publication": "arXiv 2026",
+      "paper_url": "https://arxiv.org/abs/2603.07022",
+      "code_url": "https://github.com/wleilei/OV-DEIM",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/wleilei/OV-DEIM/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/wleilei/OV-DEIM",
+        "license": "CC-BY-NC-4.0",
+        "notes": "MODEL_LICENSE states CC-BY-NC-4.0; backbone and text-model terms are separate."
+      },
+      "upstream_revision": "dfbf394672407b7f837ec08e7d68e8127548b254",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Recent open-vocabulary 2D detector. Requires text embeddings and the documented DEIMv2/DINOv3 backbone assets; not a 3D distance estimator."
+    },
+    {
+      "id": "deim_v2",
+      "name": "DEIMv2",
+      "task": "object_detection_2d",
+      "year": 2025,
+      "publication": "arXiv 2025; upstream updated 2026",
+      "paper_url": "https://arxiv.org/abs/2509.20787",
+      "code_url": "https://github.com/Intellindust-AI-Lab/DEIMv2",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "DEIMv2 License (non-commercial)",
+      "license_url": "https://github.com/Intellindust-AI-Lab/DEIMv2/blob/main/LICENSE.md",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/Intellindust-AI-Lab/DEIMv2#1-model-zoo",
+        "license": "DEIMv2 License; third-party backbone terms also apply",
+        "notes": "Current license expressly covers original code, architecture and model weights for non-commercial purposes; inspect exact revision."
+      },
+      "upstream_revision": "f005f50ce565e63f6c298feccb51901a98c3d035",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "DINOv3 and smaller HGNetv2 variants provide deployment-size comparators. Current upstream license was checked rather than inferred from older forks."
+    },
+    {
+      "id": "rt_detr_v2",
+      "name": "RT-DETRv2",
+      "task": "object_detection_2d",
+      "year": 2024,
+      "publication": "arXiv 2024",
+      "paper_url": "https://arxiv.org/abs/2407.17140",
+      "code_url": "https://github.com/lyuwenyu/RT-DETR",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/lyuwenyu/RT-DETR/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/lyuwenyu/RT-DETR/tree/main/rtdetrv2_pytorch",
+        "license": "Checkpoint-specific terms; not separately inferred from code",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "0e359ab8821311d31108c3956111bf261a556056",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Mature real-time DETR baseline with documented export paths. Compare decoded boxes and end-to-end latency before choosing a larger backbone."
+    },
+    {
+      "id": "mono_dgp",
+      "name": "MonoDGP",
+      "task": "object_detection_3d_monocular",
+      "year": 2025,
+      "publication": "CVPR 2025; preprint 2024",
+      "paper_url": "https://openaccess.thecvf.com/content/CVPR2025/html/Pu_MonoDGP_Monocular_3D_Object_Detection_with_Decoupled-Query_and_Geometry-Error_Priors_CVPR_2025_paper.html",
+      "code_url": "https://github.com/PuFanqi23/MonoDGP",
+      "status": "reference",
+      "sensors": [
+        "camera",
+        "camera_intrinsics"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/PuFanqi23/MonoDGP/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/PuFanqi23/MonoDGP",
+        "license": "No separate checkpoint license identified in checked README",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "aa059a18214aebf644510e7f0793971b403f9d14",
+      "data_notes": "KITTI camera calibration, label conventions and dataset terms apply.",
+      "notes": "Geometry-aware monocular 3D detector for calibrated KITTI cameras. Report position, dimensions and yaw errors, not only image-box overlap."
+    },
+    {
+      "id": "fcos3d",
+      "name": "FCOS3D",
+      "task": "object_detection_3d_monocular",
+      "year": 2021,
+      "publication": "ICCV 2021 workshop",
+      "paper_url": "https://arxiv.org/abs/2104.10956",
+      "code_url": "https://github.com/open-mmlab/mmdetection3d/tree/main/configs/fcos3d",
+      "status": "reference",
+      "sensors": [
+        "camera",
+        "camera_intrinsics"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/open-mmlab/mmdetection3d/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/open-mmlab/mmdetection3d/tree/main/configs/fcos3d",
+        "license": "Check the selected OpenMMLab checkpoint terms",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "fe25f7a51d36e3702f961e198894580d83c4387b",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Foundational camera-only 3D baseline in MMDetection3D. Useful for validating camera-coordinate boxes and projection before newer models."
+    },
+    {
+      "id": "stream_petr",
+      "name": "StreamPETR",
+      "task": "object_detection_3d_multicamera",
+      "year": 2023,
+      "publication": "ICCV 2023",
+      "paper_url": "https://arxiv.org/abs/2303.11926",
+      "code_url": "https://github.com/exiawsh/StreamPETR",
+      "status": "reference",
+      "sensors": [
+        "multi_camera",
+        "calibration",
+        "ego_pose"
+      ],
+      "license": "Apache-2.0 (upstream LICENSE text)",
+      "license_url": "https://github.com/exiawsh/StreamPETR/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/exiawsh/StreamPETR#model-zoo",
+        "license": "Checkpoint/backbone-specific; no blanket model license inferred",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "95f64702306ccdb7a78889578b2a55b5deb35b2a",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Temporal object-centric multi-camera 3D detector. Requires calibrated cameras, ordered history and ego-motion metadata; a frame-only adapter loses its temporal contract."
+    },
+    {
+      "id": "sparse4d_v3",
+      "name": "Sparse4D v3",
+      "task": "object_detection_tracking_3d",
+      "year": 2023,
+      "publication": "arXiv 2023; public v3 code/checkpoints",
+      "paper_url": "https://arxiv.org/abs/2311.11722",
+      "code_url": "https://github.com/HorizonRobotics/Sparse4D",
+      "status": "reference",
+      "sensors": [
+        "multi_camera",
+        "calibration",
+        "ego_pose"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/HorizonRobotics/Sparse4D/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/HorizonRobotics/Sparse4D/releases/tag/v3.0",
+        "license": "No separate checkpoint license identified in checked README",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "249ffbb695f4e9db628d953e2bf6d36de04bbb69",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Joint multi-camera 3D detection and tracking reference. Preserve instance IDs, temporal state and ego-pose inputs across playback."
+    },
+    {
+      "id": "bevformer",
+      "name": "BEVFormer",
+      "task": "camera_bev_representation",
+      "year": 2022,
+      "publication": "ECCV 2022",
+      "paper_url": "https://arxiv.org/abs/2203.17270",
+      "code_url": "https://github.com/fundamentalvision/BEVFormer",
+      "status": "reference",
+      "sensors": [
+        "multi_camera",
+        "calibration",
+        "ego_pose"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/fundamentalvision/BEVFormer/blob/master/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/fundamentalvision/BEVFormer#model-zoo",
+        "license": "Check selected checkpoint and backbone terms",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "66b65f3a1f58caf0507cb2a971b9c0e7f842376c",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Foundational temporal BEV detector. The checked README still marks BEV segmentation code/checkpoints as unreleased, so detection availability does not imply a working segmentation model."
+    },
+    {
+      "id": "gaussianformer_2",
+      "name": "GaussianFormer-2",
+      "task": "camera_semantic_occupancy",
+      "year": 2025,
+      "publication": "CVPR 2025; preprint 2024",
+      "paper_url": "https://arxiv.org/abs/2412.04384",
+      "code_url": "https://github.com/huang-yh/GaussianFormer",
+      "status": "reference",
+      "sensors": [
+        "multi_camera",
+        "calibration"
+      ],
+      "license": "Not verified from checked LICENSE file",
+      "license_url": "https://github.com/huang-yh/GaussianFormer/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/huang-yh/GaussianFormer#inference",
+        "license": "Not separately specified in checked checkpoint table",
+        "notes": "Official table links Prob-64/128/256 weights; do not assume a code/model redistribution license from a public download."
+      },
+      "upstream_revision": "b7e22bfc04cd6360cdee74be5af7fdace102f0a3",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Sparse Gaussian semantic occupancy with released configs and weights. Upstream CUDA-based operators need an isolated runtime; occupancy is not a stitched camera photograph."
+    },
+    {
+      "id": "gaussianformer3d",
+      "name": "GaussianFormer3D",
+      "task": "multimodal_semantic_occupancy",
+      "year": 2026,
+      "publication": "ICRA 2026; preprint 2025",
+      "paper_url": "https://arxiv.org/abs/2505.10685",
+      "code_url": "https://github.com/lunarlab-gatech/GaussianFormer3D",
+      "status": "reference",
+      "sensors": [
+        "multi_camera",
+        "lidar",
+        "calibration"
+      ],
+      "license": "No repository license declared in checked metadata",
+      "license_url": "https://github.com/lunarlab-gatech/GaussianFormer3D",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/lunarlab-gatech/GaussianFormer3D#evaluation",
+        "license": "Not stated in checked README",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "3ad504d0ad3dac786606f10130b0c5459426a292",
+      "data_notes": "Uses nuScenes-SurroundOcc and RELLIS3D-WildOcc preparation; original data and annotation terms apply.",
+      "notes": "Recent LiDAR-camera occupancy reference for future Studio integration. It is explicitly multimodal and must not be offered as a camera-only model."
+    },
+    {
+      "id": "clrernet",
+      "name": "CLRerNet",
+      "task": "lane_detection",
+      "year": 2024,
+      "publication": "WACV 2024",
+      "paper_url": "https://openaccess.thecvf.com/content/WACV2024/html/Honda_CLRerNet_Improving_Confidence_of_Lane_Detection_With_LaneIoU_WACV_2024_paper.html",
+      "code_url": "https://github.com/hirotomusiker/CLRerNet",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/hirotomusiker/CLRerNet/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/hirotomusiker/CLRerNet/releases/tag/v0.1.0",
+        "license": "No separate checkpoint license identified in checked README",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "8afef673a9ce86fba997c1b4d8cc410e2a536eb5",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "LaneIoU-based lane detector with official CULane checkpoints. Output lane curves and confidence rather than treating lanes as independent vehicle boxes."
+    },
+    {
+      "id": "maptr_v2",
+      "name": "MapTRv2",
+      "task": "vectorized_online_mapping",
+      "year": 2024,
+      "publication": "IJCV 2024; preprint 2023",
+      "paper_url": "https://arxiv.org/abs/2308.05736",
+      "code_url": "https://github.com/hustvl/MapTR/tree/maptrv2",
+      "status": "reference",
+      "sensors": [
+        "multi_camera",
+        "calibration",
+        "ego_pose"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/hustvl/MapTR/blob/maptrv2/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/hustvl/MapTR/tree/maptrv2",
+        "license": "No separate checkpoint license identified in checked README",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "e03f097abef19e1ba3fed5f471a8d80fbfa0a064",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Multi-camera vector map elements and centerlines. Use the maptrv2 branch; online local map prediction is distinct from visual SLAM localization."
+    },
+    {
+      "id": "yolop_v2",
+      "name": "YOLOPv2",
+      "task": "drivable_area_lane_multitask",
+      "year": 2022,
+      "publication": "arXiv 2022",
+      "paper_url": "https://arxiv.org/abs/2208.11434",
+      "code_url": "https://github.com/CAIC-AD/YOLOPv2",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/CAIC-AD/YOLOPv2/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/CAIC-AD/YOLOPv2/releases/tag/V0.0.1",
+        "license": "No separate checkpoint license identified in checked README",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "9388c6aa55f3bf5a878679a1338bb090cff6a256",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Practical shared-backbone comparator for object boxes, drivable area and lane masks. Published weights are a reference; current Studio has no YOLOPv2 runtime."
+    },
+    {
+      "id": "depth_anything_3",
+      "name": "Depth Anything 3",
+      "task": "depth_multiview_geometry",
+      "year": 2025,
+      "publication": "2025 technical report; refreshed -1.1 checkpoints documented in 2026",
+      "paper_url": "https://arxiv.org/abs/2511.10647",
+      "code_url": "https://github.com/ByteDance-Seed/Depth-Anything-3",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/ByteDance-Seed/Depth-Anything-3/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/ByteDance-Seed/Depth-Anything-3#-model-zoo",
+        "license": "Variant-specific: Apache-2.0 or CC-BY-NC-4.0",
+        "notes": "DA3-BASE/SMALL, DA3METRIC-LARGE and DA3MONO-LARGE are Apache-2.0 in the checked table. LARGE/GIANT/NESTED variants are CC-BY-NC-4.0. Upstream recommends refreshed -1.1 where provided."
+      },
+      "upstream_revision": "3d835ec1a5802d64a8b8b15f817a1ab54809bfe4",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Any-view depth/pose and separate metric-depth variants. Relative depth, metric output and camera-pose estimates have different scale contracts; pick an exact checkpoint."
+    },
+    {
+      "id": "unidepth_v2",
+      "name": "UniDepthV2",
+      "task": "monocular_metric_depth",
+      "year": 2025,
+      "publication": "2025; related TPAMI DOI linked by arXiv",
+      "paper_url": "https://arxiv.org/abs/2502.20110",
+      "code_url": "https://github.com/lpiccinelli-eth/UniDepth",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "CC-BY-NC-4.0",
+      "license_url": "https://github.com/lpiccinelli-eth/UniDepth/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://huggingface.co/lpiccinelli",
+        "license": "Check individual model card; repository is CC-BY-NC-4.0",
+        "notes": "Official repository links v2 Hugging Face checkpoints. No checkpoint was downloaded."
+      },
+      "upstream_revision": "8d8cfe4c7ee15297099983607febf0d4f32eb3d6",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Metric monocular depth and confidence reference. Validate calibration, domain shift and uncertainty before using its distances in an ADAS event rule."
+    },
+    {
+      "id": "bytetrack",
+      "name": "ByteTrack",
+      "task": "multi_object_tracking_2d",
+      "year": 2022,
+      "publication": "ECCV 2022; preprint 2021",
+      "paper_url": "https://arxiv.org/abs/2110.06864",
+      "code_url": "https://github.com/ifzhang/ByteTrack",
+      "status": "reference",
+      "sensors": [
+        "camera",
+        "detector_boxes"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/ifzhang/ByteTrack/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/ifzhang/ByteTrack#model-zoo",
+        "license": "Detector checkpoint terms separate from association code",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "d1bf0191adff59bc8fcfeaa0b33d3d1642552a99",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Tracking-by-detection baseline using high- and lower-score observations. Input boxes come from a detector; the tracker does not supply semantic detection or metric depth."
+    },
+    {
+      "id": "bot_sort",
+      "name": "BoT-SORT",
+      "task": "multi_object_tracking_2d",
+      "year": 2022,
+      "publication": "arXiv 2022",
+      "paper_url": "https://arxiv.org/abs/2206.14651",
+      "code_url": "https://github.com/NirAharon/BoT-SORT",
+      "status": "reference",
+      "sensors": [
+        "camera",
+        "detector_boxes"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/NirAharon/BoT-SORT/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/NirAharon/BoT-SORT#model-zoo",
+        "license": "Detector and ReID checkpoint terms are separate",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "251985436d6712aaf682aaaf5f71edb4987224bd",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Association with camera-motion compensation and optional appearance/ReID. Preserve which detector, ReID model and motion-compensation settings produced each run."
+    },
+    {
+      "id": "oc_sort",
+      "name": "OC-SORT",
+      "task": "multi_object_tracking_2d",
+      "year": 2023,
+      "publication": "CVPR 2023; preprint 2022",
+      "paper_url": "https://arxiv.org/abs/2203.14360",
+      "code_url": "https://github.com/noahcao/OC_SORT",
+      "status": "reference",
+      "sensors": [
+        "detector_boxes"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/noahcao/OC_SORT/blob/master/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/noahcao/OC_SORT/blob/master/docs/MODEL_ZOO.md",
+        "license": "Association needs no weights; selected detector has its own terms",
+        "notes": "The motion association itself is untrained; official model-zoo downloads are detector weights."
+      },
+      "upstream_revision": "8462e7e729a93ccd3bd995c0a79a890336cb3a0b",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Observation-centric motion-based association comparator. Compare ID switches and interruptions on the same detector outputs to isolate tracker behavior."
+    },
+    {
+      "id": "pidnet",
+      "name": "PIDNet",
+      "task": "semantic_segmentation",
+      "year": 2023,
+      "publication": "CVPR 2023; preprint 2022",
+      "paper_url": "https://arxiv.org/abs/2206.02066",
+      "code_url": "https://github.com/XuJiacong/PIDNet",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/XuJiacong/PIDNet/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/XuJiacong/PIDNet#models",
+        "license": "No separate checkpoint license identified in checked README",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "4c158cf24ce432f0a8cb43364fae38d93cee0dc3",
+      "data_notes": "Cityscapes/CamVid/PASCAL Context training variants have separate data terms and class maps.",
+      "notes": "Fast road-scene semantic segmentation comparator. Official README reports older weight links failing and points to a replacement folder; verify the selected asset before an installer is added."
+    },
+    {
+      "id": "segformer",
+      "name": "SegFormer",
+      "task": "semantic_segmentation",
+      "year": 2021,
+      "publication": "NeurIPS 2021",
+      "paper_url": "https://arxiv.org/abs/2105.15203",
+      "code_url": "https://github.com/NVlabs/SegFormer",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "NVIDIA Source Code License (non-commercial)",
+      "license_url": "https://github.com/NVlabs/SegFormer/blob/master/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://huggingface.co/nvidia/segformer-b0-finetuned-cityscapes-1024-1024",
+        "license": "Model card marks license as other; inspect exact model terms",
+        "notes": "Official upstream links checked; no checkpoint downloaded or benchmarked by this catalog."
+      },
+      "upstream_revision": "65fa8cfa9b52b6ee7e8897a98705abf8570f9e32",
+      "data_notes": "Use the exact pretrained dataset label mapping; model/data terms are separate from Studio code.",
+      "notes": "MiT encoder and light decoder semantic baseline. Cityscapes and ADE20K models have different labels; B0 is a useful size comparator, not an app performance claim."
+    },
+    {
+      "id": "mask2former",
+      "name": "Mask2Former",
+      "task": "semantic_instance_panoptic_segmentation",
+      "year": 2022,
+      "publication": "CVPR 2022; preprint 2021",
+      "paper_url": "https://arxiv.org/abs/2112.01527",
+      "code_url": "https://github.com/facebookresearch/Mask2Former",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "MIT; portions Apache-2.0",
+      "license_url": "https://github.com/facebookresearch/Mask2Former/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/facebookresearch/Mask2Former/blob/main/MODEL_ZOO.md",
+        "license": "CC-BY-NC-4.0 (official model zoo)",
+        "notes": "Official MODEL_ZOO.md explicitly licenses models available through that document under CC-BY-NC-4.0."
+      },
+      "upstream_revision": "9b0651c6c1d5b3af2e6da0589b719c514ec0d69a",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Unified semantic, instance and panoptic comparator with Cityscapes/ADE20K/COCO options. Model-zoo terms differ from the main code license."
+    },
+    {
+      "id": "pp_liteseg",
+      "name": "PP-LiteSeg",
+      "task": "semantic_segmentation",
+      "year": 2022,
+      "publication": "arXiv 2022",
+      "paper_url": "https://arxiv.org/abs/2204.02681",
+      "code_url": "https://github.com/PaddlePaddle/PaddleSeg/tree/release/2.10/configs/pp_liteseg",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/PaddlePaddle/PaddleSeg/blob/release/2.10/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/PaddlePaddle/PaddleSeg/tree/release/2.10/configs/pp_liteseg",
+        "license": "Check exact published Paddle checkpoint terms",
+        "notes": "Official config README links Cityscapes/CamVid checkpoints and explains ONNX export; no ONNX binary is assumed bundled."
+      },
+      "upstream_revision": "3c4db66de1d9d59d0628ed87590b6308a2f4aa2a",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Lightweight road-scene semantic baseline. Official deployment supports exporting ONNX, but export constraints and numerical parity must be checked for a chosen input size."
+    },
+    {
+      "id": "oneformer",
+      "name": "OneFormer",
+      "task": "semantic_instance_panoptic_segmentation",
+      "year": 2023,
+      "publication": "CVPR 2023; preprint 2022",
+      "paper_url": "https://arxiv.org/abs/2211.06220",
+      "code_url": "https://github.com/SHI-Labs/OneFormer",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/SHI-Labs/OneFormer/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://huggingface.co/shi-labs/oneformer_cityscapes_dinat_large",
+        "license": "MIT label in checked official model card; data terms separate",
+        "notes": "Checked official Cityscapes DiNAT-L model card revision 85686e5893fff324fd56aeac927e1c0125aec970 labels license MIT; other variants must be checked separately."
+      },
+      "upstream_revision": "4962ef6a96ffb76a76771bfa3e8b3587f209752b",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Task-conditioned semantic, instance and panoptic outputs. The requested task and class dictionary must travel with every output mask."
+    },
+    {
+      "id": "sam2",
+      "name": "SAM 2 / 2.1",
+      "task": "promptable_video_segmentation_tracking",
+      "year": 2024,
+      "publication": "2024 paper; SAM 2.1 checkpoint release September 2024",
+      "paper_url": "https://arxiv.org/abs/2408.00714",
+      "code_url": "https://github.com/facebookresearch/sam2",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/facebookresearch/sam2/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/facebookresearch/sam2#download-checkpoints",
+        "license": "Apache-2.0 for official checkpoints",
+        "notes": "Official README explicitly covers code and model checkpoints under Apache-2.0; demo fonts have separate OFL notices."
+      },
+      "upstream_revision": "2b90b9f5ceec907a1c18123530e92e794ad901a4",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Prompted image/video masks with streaming memory. A point/box/mask prompt is not an autonomous road-class semantic detector; object identity is prompt-driven."
+    },
+    {
+      "id": "sam3",
+      "name": "SAM 3 / 3.1",
+      "task": "concept_prompted_segmentation_tracking",
+      "year": 2025,
+      "publication": "2025 paper, revised March 2026; SAM 3.1 release 2026-03-27",
+      "paper_url": "https://arxiv.org/abs/2511.16719",
+      "code_url": "https://github.com/facebookresearch/sam3",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "SAM License (custom)",
+      "license_url": "https://github.com/facebookresearch/sam3/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_gated_reference_not_downloaded",
+        "url": "https://huggingface.co/facebook/sam3.1",
+        "license": "SAM License; access approval may be required",
+        "notes": "Official README instructs users to request Hugging Face checkpoint access and authenticate; no credentials or model downloads are bundled."
+      },
+      "upstream_revision": "31cb7e624e4fe95301b1be1d4e809111593d2e45",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Concept/text or visual prompts drive detection, masks and identity. SAM 3.1 Object Multiplex was released in March 2026; promptable masks still need an explicit semantic/ADAS integration policy."
+    },
+    {
+      "id": "dfine_seg",
+      "name": "D-FINE-seg",
+      "task": "semantic_instance_segmentation",
+      "year": 2026,
+      "publication": "arXiv February 2026; repository semantic extensions checked December 2026",
+      "paper_url": "https://arxiv.org/abs/2602.23043",
+      "code_url": "https://github.com/ArgoHA/D-FINE-seg",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/ArgoHA/D-FINE-seg/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://huggingface.co/ArgoSA/D-FINE-seg",
+        "license": "COCO weights Apache-2.0; Cityscapes semantic weights non-commercial terms",
+        "notes": "Official model card separates Apache code from Cityscapes non-commercial semantic weights. Small dfine_sem_n_cityscapes.pt metadata: 13,741,951 bytes; SHA256 261576e9e223be898e6478eb4f36a5f676c093bb6c8316bf64ac1c8878da1aa3; HF revision 79572c466448db97aa2b2f029c907d8e6b2a42fc."
+      },
+      "upstream_revision": "46d89bb17db4b64d54567f67594cb186bfaf8a34",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Recent real-time detection/instance framework now also publishing semantic heads and multi-backend export. Distinguish the paper's instance task from later repository semantic extensions."
+    },
+    {
+      "id": "s2net",
+      "name": "S2Net",
+      "task": "semantic_segmentation",
+      "year": 2026,
+      "publication": "Pattern Recognition 2026",
+      "paper_url": "https://doi.org/10.1016/j.patcog.2026.113719",
+      "code_url": "https://github.com/gyyang23/S2Net",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/gyyang23/S2Net/blob/master/LICENSE",
+      "weights": {
+        "availability": "not_found_in_checked_readme",
+        "url": "https://github.com/gyyang23/S2Net",
+        "license": "No official checkpoint identified in checked README",
+        "notes": "Checked README provides training/test commands and dataset links but no explicit pretrained checkpoint download."
+      },
+      "upstream_revision": "e1d5e42a371462f7853dd0b2dfdbbd0b488d5b67",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Recent single-branch self-coaching semantic model with training/evaluation configs. Keep as a paper/code reference until a reproducible checkpoint and export path are verified."
+    },
+    {
+      "id": "diffusiondrive",
+      "name": "DiffusionDrive",
+      "task": "camera_driving_planning",
+      "year": 2025,
+      "publication": "CVPR 2025; preprint 2024",
+      "paper_url": "https://openaccess.thecvf.com/content/CVPR2025/html/Liao_DiffusionDrive_Truncated_Diffusion_Model_for_End-to-End_Autonomous_Driving_CVPR_2025_paper.html",
+      "code_url": "https://github.com/hustvl/DiffusionDrive",
+      "status": "reference",
+      "sensors": [
+        "camera",
+        "ego_state",
+        "navigation_command"
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/hustvl/DiffusionDrive/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://huggingface.co/hustvl/DiffusionDrive",
+        "license": "Apache-2.0 label in checked official model card",
+        "notes": "Official Hugging Face model-card revision 8e3cc29cfdb5aa1a4c0818012f9a250d5153bc71 labels license Apache-2.0; dataset terms remain separate."
+      },
+      "upstream_revision": "9b52ed0ec06b073d82d6f392ab084c7b301c8681",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Planning research reference beyond perception. Outputs candidate ego trajectories, not a road-validated driving controller; evaluate in the prescribed NAVSIM/nuScenes setup."
+    },
+    {
+      "id": "maskdino",
+      "name": "Mask DINO",
+      "task": "semantic_instance_panoptic_segmentation",
+      "year": 2023,
+      "publication": "CVPR 2023; preprint 2022",
+      "paper_url": "https://arxiv.org/abs/2206.02777",
+      "code_url": "https://github.com/IDEA-Research/MaskDINO",
+      "status": "reference",
+      "sensors": [
+        "camera"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/IDEA-Research/MaskDINO/blob/main/LICENSE",
+      "weights": {
+        "availability": "published_reference_not_downloaded",
+        "url": "https://github.com/IDEA-Research/MaskDINO#model-zoo",
+        "license": "Inspect exact checkpoint/backbone terms; not inferred from code",
+        "notes": "Official README links release checkpoints for COCO, ADE20K and Cityscapes; no checkpoint was downloaded."
+      },
+      "upstream_revision": "3831d8514a3728535ace8d4ecc7d28044c42dd14",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Unified box/mask model with instance, semantic and panoptic checkpoints. Useful for checking one output contract across different mask tasks."
+    },
+    {
+      "id": "pphumanseg",
+      "name": "PPHumanSeg / OpenCV Zoo",
+      "task": "human_foreground_segmentation",
+      "year": 2023,
+      "publication": "OpenCV Zoo ONNX model release 2023",
+      "paper_url": "",
+      "code_url": "https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/human_segmentation_pphumanseg",
+      "status": "adapter_example",
+      "sensors": [
+        "camera"
+      ],
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/opencv/opencv_zoo/blob/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/human_segmentation_pphumanseg/LICENSE",
+      "weights": {
+        "availability": "official_artifact_metadata_verified",
+        "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/human_segmentation_pphumanseg/human_segmentation_pphumanseg_2023mar.onnx",
+        "license": "Apache-2.0 (model directory explicitly covers all files)",
+        "notes": "Float ONNX: 6,163,938 bytes; SHA256 552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24. Official preprocessing: RGB, 192x192, (value/255 - 0.5)/0.5, NCHW. This catalog did not download or execute it."
+      },
+      "upstream_revision": "48b10fa505aeb51fbd127fc60a5c660040e823b7",
+      "data_notes": "Dataset terms remain separate; use the exact dataset/model split documented upstream.",
+      "notes": "Small optional OpenCV-DNN CPU adapter example for person/background masks only. It does not label road, lane, car or all scene classes; no dedicated method-paper claim is made.",
+      "runtime_model_id": "pphumanseg"
+    },
+    {
+      "id": "deeplabv3_mobilenet",
+      "name": "DeepLabV3 MobileNetV3 / torchvision",
+      "task": "semantic_segmentation",
+      "year": 2017,
+      "publication": "DeepLabV3 2017 with MobileNetV3 2019 backbone; torchvision checkpoint",
+      "paper_url": "https://arxiv.org/abs/1706.05587",
+      "code_url": "https://github.com/pytorch/vision/blob/v0.21.0/torchvision/models/segmentation/deeplabv3.py",
+      "status": "adapter_example",
+      "sensors": [
+        "camera"
+      ],
+      "license": "BSD-3-Clause (torchvision source)",
+      "license_url": "https://github.com/pytorch/vision/blob/v0.21.0/LICENSE",
+      "weights": {
+        "availability": "official_artifact_verified_cpu_adapter",
+        "url": "https://download.pytorch.org/models/deeplabv3_mobilenet_v3_large-fc3c493d.pth",
+        "license": "Checkpoint/training-data terms separate from source license",
+        "notes": "Official COCO_WITH_VOC_LABELS_V1: 44,356,159 bytes; SHA256 fc3c493d68e89cc31ef488c803d5d7dd2f3190fb570598faa49fef69be8e5e70. Known architecture and weights_only loading; CPU is the tested provider. No road/lane class."
+      },
+      "upstream_revision": "7af698794eded568735f9519593603c1ec889eba",
+      "data_notes": "Trained on a COCO subset using the 20 Pascal VOC categories; background makes 21 output classes.",
+      "notes": "Genuine optional CPU segmentation comparator. Classical, not latest; outputs a VOC class map rather than drivable-road semantics. Availability is determined by the adapter runtime, not this research catalog.",
+      "runtime_model_id": "deeplabv3_mobilenet"
+    }
+  ]
+}
