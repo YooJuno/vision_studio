@@ -10,7 +10,7 @@
 
 ## 실행 화면과 설명
 
-[화면별 설명과 재현 방법](docs/screenshots.md)에 기존 일곱 화면과 새 4카메라 AVM 화면을 모았다. 각 화면의 입력 데이터, 모델·알고리즘, 색과 박스의 의미, 실행 명령, 실제 예측·정답·합성 결과의 구분을 확인할 수 있다.
+[화면별 설명과 재현 방법](docs/screenshots.md)에 AVM·3D 지도·스테레오·경로 계획 화면을 모았다. 각 화면의 입력 데이터, 모델·알고리즘, 색과 박스의 의미, 실행 명령, 실제 예측·정답·합성 결과의 구분을 확인할 수 있다. [현재 기술 구성](docs/technology.md)과 [시각 지도 기반 위치 추정·Nav2 연결](docs/visual-navigation.md)도 함께 제공한다.
 
 | 화면 | 확인할 내용 |
 | --- | --- |
@@ -25,19 +25,34 @@
 
 ![합성 정답 박스로 앞차 출발 규칙을 확인하는 실제 앱 화면](docs/images/adas-synthetic.png)
 
-이 ADAS 화면은 생성한 장면·정답 객체 상태를 사용하는 규칙 실험이다. 실제 주행 영상에서 학습 모델이 앞차 출발을 인식한 결과와 구분한다. GitHub에는 합성 화면과 앱 UI 이미지를 포함한다. KITTI·CamVid 원본이 보이는 캡처는 로컬 `.cache`에 두며, 위 가이드에 파일 위치와 재현 방법을 기록했다.
+이 ADAS 화면은 생성한 장면·정답 객체 상태를 사용하는 규칙 실험이다. 실제 주행 영상에서 학습 모델이 앞차 출발을 인식한 결과와 구분한다. 원본 데이터·가중치는 로컬 캐시에 보관하고, 아래 선별한 GIF는 각 데이터의 조건과 출처를 명시해 포함한다. CamVid·Redwood 원본이 보이는 사진은 로컬 `.cache`에 둔다.
+
+## 실제 앱 GIF
+
+실제 OpenGL 프레임버퍼에서 캡처했다. GIF 재생 속도는 처리 성능 수치가 아니다. [네 가지 GIF의 설명·출처·재현 절차](docs/demos/README.md)와 JSON 기록을 함께 제공한다.
+
+| AVM 모드 비교 — 시각 없는 실제 네 장 | KITTI 주행 영상의 실제 NanoDet 2D 예측 |
+| --- | --- |
+| ![실제 어안 AVM의 hard·feather·노출 보정·coverage 비교](docs/demos/surround.gif) | ![KITTI 연속 영상에서 실제 NanoDet 픽셀 박스 예측](docs/demos/detection.gif) |
+
+[합성 앞차 출발 GIF](docs/demos/adas.gif) · [KITTI 단안 VO GIF](docs/demos/odometry.gif). KITTI 파생 GIF에는 **CC BY-NC-SA 3.0**, AVM 원본에는 Zhao Liang의 MIT 조건이 적용된다. [미디어별 조건](docs/demos/README.md#licenses)을 확인한다.
 
 ## 첫 버전의 범위
 
 | 작업 | 제공 범위 |
 | --- | --- |
-| 입력 | 동영상, 이미지 시퀀스, KITTI, EuRoC MAV, TUM RGB-D, CamVid 정답 마스크 |
+| 입력 | 동영상, 이미지 시퀀스, KITTI, EuRoC MAV, TUM RGB-D, CamVid, 보정된 stereo·registered RGB-D manifest |
 | 카메라·3D 확인 | 같은 프레임의 영상과 카메라 좌표계 3D 박스, 시점 회전과 탑뷰 |
 | 정답 라벨 | 합성 예제와 KITTI 3D 정답 박스 표시. 정답과 모델 예측을 구분 |
 | Visual odometry | ORB 또는 KLT 대응점 + essential matrix를 사용하는 두 가지 실행 가능한 기준선 |
 | 영상 분할 | PPHumanSeg·DeepLabV3·SegFormer Cityscapes19·TwinLiteNet 도로/차선 CPU 추론 |
 | 2D 객체 검출 | YOLOX-s·NanoDet COCO80 실제 예측, 클래스·confidence·원본 픽셀 박스 |
-| 객체 추적 | 제공된 3D 박스의 CV-greedy 연관과 생성한 ID. 원본 박스의 정답 ID를 추적 결과로 사용하지 않음 |
+| 객체 추적 | 제공된 3D 박스의 CV-greedy, 실제 2D 예측의 IoU/Kalman+IoU 연관. 생성한 ID와 coasting·픽셀 속도 |
+| 광류·품질 | Farneback/DIS dense optical flow, 밝기·clipping·blur·프레임 변화 heuristic |
+| 스테레오 깊이 | KITTI 실제 좌우16쌍, 원본 외부 보정·추가 rectification·시각 skew 검사, StereoSGBM optical-Z 미터 깊이 |
+| RGB-D 지도 | ORB+depth+PnP metric VO, 제한된 컬러 점군·landmark, PLY·TUM·NPZ 저장과 지도 기반 PnP 위치 추정 |
+| 2D 내비게이션 도구 | gravity·floor가 선언된 metric occupancy, unknown/free/occupied, 장애물 팽창 A* 미리보기, Nav2 PGM/YAML export |
+| 3D 인식 결과 검토 | SceneSnapshot의 full quaternion 박스·vector map·semantic voxel 중심 표시, 출처 보존, 교사 예측의 보정된 카메라 투영·미검토 후보 export |
 | 궤적 | TUM 형식 불러오기·내보내기, 알고리즘별 궤적과 실행 기록 |
 | 실험 기록 | 입력, 보정·시간 정보, 프레임별 상태와 처리 시간, 거리 단위가 포함된 실행 manifest |
 | 데이터셋·성능 | 앱 내 다운로드·진행률·취소·재개·저장 위치·최근 입력, 단계별 시간·전송량 |
@@ -45,7 +60,21 @@
 
 기본 합성 장면의 박스와 카메라 위치는 **생성한 정답 데이터**다. 학습 모델의 검출 결과나 SLAM이 복원한 지도처럼 표시하지 않는다. 실제 이미지의 3D 박스는 입력에 해당 정답 라벨이 있을 때만 나타난다.
 
-내장 VO는 단안의 상대 이동을 추정하는 기준선이다. 이동 거리의 단위는 **arbitrary**이며, 실제 미터 단위의 거리나 완성된 SLAM 결과로 취급하지 않는다. 루프 클로저와 재위치 인식은 내장 VO에 포함되어 있지 않다.
+ORB/KLT 단안 VO는 상대 이동의 **arbitrary scale** 기준선이다. 별도의 RGB-D 기준선은 측정 깊이로 미터 단위 이동·점군을 만들고, ORB landmark에 대한 PnP 위치 추정을 제공한다. 두 경로 모두 loop closure·global bundle optimization을 갖춘 완성된 SLAM은 아니다. ROS2·Nav2 runtime과 실제 로봇 제어는 아직 연결하지 않았다.
+
+## 3D 지도와 위치 추정 실행
+
+**Datasets**에서 `redwood_rgbd` 또는 `kitti_stereo_0005_16`을 받고, **Scene / maps**에서 RGB-D 지도를 생성·저장한다. 기본 네 프레임으로 만든 지도에 제외해 둔 frame4를 질의할 수 있다. 이 실제 예제의 PnP 내부 일치 결과는207 inliers·재투영 RMSE 약1.407px였으며 GT 위치 오차를 측정한 수치는 아니다.
+
+```sh
+./build/vision_studio --download-dataset redwood_rgbd --download-max-mb 5
+./build/vision_studio --map-rgbd .cache/examples/redwood_rgbd --map-frames 4 --localize-frame 4
+./build/vision_studio --nav-demo
+./build/vision_studio --download-dataset kitti_stereo_0005_16 --download-max-mb 60
+./build/vision_studio --input .cache/examples/kitti_stereo_0005_16 --view stereo
+```
+
+Redwood 예제의 촬영 시각과 중력 방향은 확인되지 않았다. 명시적 합성 순서만 사용하고 이 샘플의 Nav2 grid는 생성하지 않는다. `--nav-demo`는 별도로 생성한 metric ray·바닥 fixture에서 격자와 경로를 보여 준다. [화면과 입력 안내](docs/workbench.md)에서 결과 가져오기, 스테레오·RGB-D 조건, 미검토 교사 후보 형식을 확인한다.
 
 ## 서라운드뷰 / AVM
 
@@ -63,6 +92,7 @@
 [알고리즘 목록](config/algorithms.json)은 내장 VO, 외부 엔진, 궤적 가져오기를 구분한다.
 
 - **내장:** ORB VO, KLT VO
+- **별도 metric 기준선:** RGB-D ORB+PnP, 저장 landmark map에 대한 global PnP 질의
 - **외부 엔진 연결 대상:** ORB-SLAM3, OpenVINS, VINS-Fusion, DSO
 - **결과 가져오기:** 바퀴 오돔 등을 TUM 궤적으로 가져오기
 
@@ -79,6 +109,7 @@ ADAS 합성 예제는 일반 주행, 앞차 출발, 후방 접근 장면을 제�
 - **YOLOX-s·NanoDet:** COCO80의 2D 객체 검출. 픽셀 박스와 confidence를 출력한다.
 - **정답 마스크:** 합성 장면이나 입력에서 제공한 마스크다. 모델 예측으로 표시하지 않는다.
 - **기본 3D 추적:** 제공된 정답 박스에서 자체 ID를 연관하며 자차 이동을 보상하지 않은 카메라 상대 속도다. 2D 검출 결과와 자동으로 합쳐 거리·3D 객체를 만들지 않는다.
+- **2D 추적:** 검출 화면에서 IoU 또는 Kalman+IoU를 선택한다. 연속 프레임에서 ID를 유지하고 seek·모델/방법 변경·독립 스틸 입력에서는 초기화한다. 자체 기준선이며 공식 ByteTrack 구현이 아니다.
 
 앱의 **Models** 탭에서 여섯 모델의 가중치를 설치·확인하고 현재 입력에서 실행할 수 있다. 공식 원본 URL·revision·크기·SHA256을 확인해 별도 캐시에 설치한다. [모델별 클래스·런타임·원본 조건](docs/models.md)을 참고한다.
 

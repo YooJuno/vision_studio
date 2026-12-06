@@ -27,6 +27,8 @@ xvfb-run -a ./build/vision_studio --demo --screenshot .cache/startup.ppm --quit-
 
 소프트웨어 Mesa/Xvfb 결과는 실제 GPU의 성능 측정값으로 사용하지 않는다.
 
+카메라와 지도 미리보기의 texture 격리 검사는 디스플레이가 있는 환경에서 `./build/renderer_slots_test`, headless Linux에서는 `xvfb-run -a ./build/renderer_slots_test`로 실행한다. 자동 CTest와 별도로 실제 OpenGL context를 사용한다.
+
 ## macOS
 
 Homebrew와 C++ 빌드 도구가 설치된 환경을 사용한다.
@@ -66,6 +68,8 @@ ctest --test-dir build -C Release --output-on-failure
 이미 vcpkg를 설치했다면 해당 경로를 사용할 수 있다. 프로젝트 manifest에 GLFW, GLEW, nlohmann-json과 baseline이 정의되어 있다. CMake의 vcpkg toolchain이 필요한 패키지를 설치한다.
 
 ## 카메라 입력
+
+새 영상 도구·지도 기능은 [Scene / maps 안내](workbench.md)에 정리했다. `--view motion|quality|stereo`, `--tracker2d kalman_iou`, `--map-rgbd PATH --map-frames 4 --localize-frame 4`, `--nav-demo`로 같은 화면을 재현한다. GIF를 만들 때만 별도 `ffmpeg`와 [requirements-media.txt](../requirements-media.txt)가 필요하다.
 
 프로그램에서 파일 또는 폴더 경로를 열어 입력을 선택한다. 다음 구성이 지원 대상이다.
 

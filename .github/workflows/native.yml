@@ -101,6 +101,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
           mkdir -p .cache
+          xvfb-run -a ./build/renderer_slots_test
           xvfb-run -a ./build/vision_studio --demo --screenshot .cache/ci-startup.ppm --quit-after 100
           test -s .cache/ci-startup.ppm
           xvfb-run -a ./build/vision_studio --demo --view models --screenshot .cache/ci-models.ppm --quit-after 20
@@ -110,6 +111,10 @@ jobs:
           .venv/bin/python tests/surround_fixture.py .cache/ci-surround-input
           xvfb-run -a ./build/vision_studio --input .cache/ci-surround-input --view surround --model avm_feather_gain --screenshot .cache/ci-surround.ppm --quit-after 20
           test -s .cache/ci-surround.ppm
+          xvfb-run -a ./build/vision_studio --demo --view workbench --screenshot .cache/ci-scene.ppm --quit-after 10
+          test -s .cache/ci-scene.ppm
+          xvfb-run -a ./build/vision_studio --demo --nav-demo --screenshot .cache/ci-navigation.ppm --quit-after 10
+          test -s .cache/ci-navigation.ppm
 
       - name: Upload diagnostic logs and smoke capture
         if: always()
@@ -125,3 +130,5 @@ jobs:
             .cache/ci-models.ppm
             .cache/ci-datasets.ppm
             .cache/ci-surround.ppm
+            .cache/ci-scene.ppm
+            .cache/ci-navigation.ppm

@@ -26,6 +26,10 @@ struct Snapshot {
   Json source=Json::object(),frame=Json::object(),alignment=Json::object();
   Json models=Json::array();
   Json event_log=Json::array();
+  std::shared_ptr<const Json> workspace=std::make_shared<Json>(Json::object());
+  std::shared_ptr<const std::vector<std::uint8_t>> workspace_pixels;
+  int workspace_width{},workspace_height{};
+  std::uint64_t workspace_revision{};
   std::shared_ptr<const std::vector<std::uint8_t>> pixels;
   std::shared_ptr<const std::vector<RunView>> runs=std::make_shared<std::vector<RunView>>();
   std::string status{"Starting camera worker..."},error,operation;
@@ -164,12 +168,14 @@ public:
         s.status="Ready";++s.image_revision;++s.scene_revision;});
     });
   }
-  std::uint64_t Frame(int index,bool overlays,const std::string&view,const std::string&model,std::uint64_t generation,int preview_width=960) {
+  std::uint64_t Frame(int index,bool overlays,const std::string&view,const std::string&model,std::uint64_t generation,int preview_width=960,const Json&options=Json::object()) {
     if(generation!=generation_)return 0;
     const auto ticket=++ticket_;
     Enqueue([=]{if(generation!=generation_)return;
-      Display(Rpc({{"op","frame"},{"index",index},{"overlays",overlays},
-                   {"view",view},{"model",model},{"segmentation_model",model},{"preview_width",preview_width}}),ticket);},true);
+      Json request={{"op","frame"},{"index",index},{"overlays",overlays},
+                   {"view",view},{"model",model},{"segmentation_model",model},{"preview_width",preview_width}};
+      if(options.contains("tracker_2d"))request["tracker_2d"]=options.at("tracker_2d");
+      Display(Rpc(request),ticket);},true);
     return ticket;
   }
   void Calibration(const std::string&path) {
@@ -192,6 +198,17 @@ public:
     Enqueue([this]{auto reply=Rpc({{"op","model_catalog"}});
       Publish([&](Snapshot&s){s.models=reply.meta.at("models");});});
   }
+  void Workbench(Json request) {
+    request["op"]="workbench";
+    Enqueue([=]{
+      Publish([&](Snapshot&s){s.busy=true;s.operation="workbench";s.error.clear();s.status="Processing workbench data...";});
+      auto reply=Rpc(request);
+      Publish([&](Snapshot&s){const bool kind_changed=s.workspace->value("kind","")!=reply.meta.at("workspace").value("kind","");
+        s.workspace=std::make_shared<Json>(reply.meta.at("workspace"));
+        if(reply.pixels||kind_changed){s.workspace_pixels=reply.pixels;s.workspace_width=reply.meta.value("width",0);s.workspace_height=reply.meta.value("height",0);}
+        ++s.workspace_revision;s.busy=false;s.operation.clear();s.status="Workbench result ready";});
+    });
+  }
   void InstallModel(const std::string&model) {
     Enqueue([=]{
       Publish([&](Snapshot&s){s.busy=true;s.operation="install";s.status="Installing verified "+model+" weights...";s.error.clear();});
@@ -201,7 +218,7 @@ public:
     });
   }
   void InstallSegmentation(const std::string&model){InstallModel(model);}
-  void Run(const std::string&algorithm,int limit,const std::string&view,const std::string&model,bool overlays=true,int preview_width=960) {
+  void Run(const std::string&algorithm,int limit,const std::string&view,const std::string&model,bool overlays=true,int preview_width=960,const std::string&tracker_2d="off") {
     const auto generation=Get()->source_generation;if(generation!=generation_)return;
     cancel_=false;
     Enqueue([=]{
@@ -220,7 +237,7 @@ public:
       for(int i=0;i<count&&!cancel_;++i) {
         const bool image=(i%4==0||i+1==count);
         auto r=Rpc({{"op","vo_step"},{"index",i},{"overlays",overlays},{"image",image},
-                    {"view",view},{"model",model},{"segmentation_model",model},{"preview_width",preview_width}});
+                    {"view",view},{"model",model},{"segmentation_model",model},{"preview_width",preview_width},{"tracker_2d",tracker_2d}});
         const auto&p=r.meta.at("pose");positions.push_back(Position(p.at("position")));
         milliseconds+=p.value("processing_ms",0.);
         const auto status=p.value("status","");

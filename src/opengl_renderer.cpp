@@ -37,9 +37,11 @@ GLuint Shader(GLenum type,const char*source) {
   if(!ok){char log[2048]{};glGetShaderInfoLog(id,sizeof(log),nullptr,log);glDeleteShader(id);throw std::runtime_error(log);}return id;
 }
 class OpenGLRenderer final:public Renderer {
-  GLuint program_{},vao_{},vbo_{},fbo_{},color_{},depth_{},image_{};
+  GLuint program_{},vao_{},vbo_{},fbo_{},color_{},depth_{};
+  struct ImageSlot{GLuint texture{};int width{},height{};};
+  std::array<ImageSlot,2> images_{};
   GLint matrix_{};
-  int width_{},height_{},image_width_{},image_height_{};
+  int width_{},height_{};
   std::uint64_t revision_=~std::uint64_t(0);
   GLsizei triangles_{},lines_{},points_{};
   std::string device_;
@@ -60,20 +62,23 @@ public:
     glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),nullptr);
     glEnableVertexAttribArray(1);glVertexAttribPointer(1,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(3*sizeof(float)));
     glBindVertexArray(0);glGenFramebuffers(1,&fbo_);glGenTextures(1,&color_);glGenRenderbuffers(1,&depth_);
-    glGenTextures(1,&image_);
+    for(auto&image:images_)glGenTextures(1,&image.texture);
   }
   ~OpenGLRenderer() override {
-    glDeleteTextures(1,&image_);glDeleteTextures(1,&color_);glDeleteRenderbuffers(1,&depth_);
+    for(auto&image:images_)glDeleteTextures(1,&image.texture);
+    glDeleteTextures(1,&color_);glDeleteRenderbuffers(1,&depth_);
     glDeleteFramebuffers(1,&fbo_);glDeleteBuffers(1,&vbo_);glDeleteVertexArrays(1,&vao_);glDeleteProgram(program_);
   }
   const char*Device() const override{return device_.c_str();}
-  Texture UploadImage(const std::vector<std::uint8_t>&rgba,int w,int h) override {
+  Texture UploadImage(const std::vector<std::uint8_t>&rgba,int w,int h,unsigned slot) override {
     if(w<=0||h<=0||rgba.size()!=std::size_t(w)*h*4)throw std::runtime_error("Invalid RGBA image");
-    glBindTexture(GL_TEXTURE_2D,image_);glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+    if(slot>=images_.size())throw std::runtime_error("Unknown image slot");
+    auto&image=images_[slot];
+    glBindTexture(GL_TEXTURE_2D,image.texture);glPixelStorei(GL_UNPACK_ALIGNMENT,1);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-    if(w!=image_width_||h!=image_height_){glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());image_width_=w;image_height_=h;}
+    if(w!=image.width||h!=image.height){glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());image.width=w;image.height=h;}
     else glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
-    return {image_,w,h};
+    return {image.texture,w,h};
   }
   Texture Draw(const Scene&s,const Camera&c,int w,int h) override {
     w=std::clamp(w,32,4096);h=std::clamp(h,32,4096);glBindFramebuffer(GL_FRAMEBUFFER,fbo_);

@@ -57,19 +57,33 @@ class Engine:
         self.mask_cache=OrderedDict()
         self.detection_cache={}
         self.cached_temporal=None
+        self.previous_raw=None
+        self.tool_cache={}
+        self.tracker_2d=None
+        self.tracker_2d_key=None
+        self.tracker_2d_result=None
     def frame(self,index):
         hit=self.cached_index==index and self.cached_frame is not None
         if not hit:
+            if self.cached_frame is not None:self.previous_raw=(self.cached_index,self.cached_frame[0])
             self.cached_frame=None
             self.cached_index=None
             self.mask_cache.clear()
             self.detection_cache.clear()
+            self.tool_cache.clear()
             self.cached_frame=self.source.frame(index)
             self.cached_index=index
         return *self.cached_frame,hit
     def cache_bytes(self):
         size=0 if self.cached_frame is None else self.cached_frame[0].nbytes
-        return int(size+sum(mask.nbytes for mask,_ in self.mask_cache.values()))
+        if self.previous_raw is not None:size+=self.previous_raw[1].nbytes
+        return int(size+sum(mask.nbytes for mask,_ in self.mask_cache.values())+sum(image.nbytes for image,_ in self.tool_cache.values()))
+    def previous_image(self,index):
+        if index<=0:return None
+        if self.previous_raw is not None and self.previous_raw[0]==index-1:return self.previous_raw[1]
+        image=self.source.frame(index-1)[0]
+        self.previous_raw=(index-1,image)
+        return image
     def surround_frame(self,r,index,preview_width,started):
         from studio_surround import MODES
         if r["op"]!="frame" or r.get("view","rgb") not in {"rgb","surround"}:
@@ -104,6 +118,10 @@ class Engine:
     def handle(self,r):
         started=time.perf_counter()
         op=r["op"]
+        if op=="workbench":
+            from studio_workbench import Workbench
+            if not hasattr(self,"workbench"):self.workbench=Workbench()
+            return self.workbench.handle(r)
         if op in {"demo","open"}:
             new=DemoSource(r.get("scenario","drive")) if op=="demo" else FileSource(r["path"])
             if self.source is not None and hasattr(self.source,"close"): self.source.close()
@@ -131,6 +149,7 @@ class Engine:
             self.mask_cache.clear()
             self.detection_cache.clear()
             self.extra_models.clear()
+            self.tracker_2d=None;self.tracker_2d_key=None;self.tracker_2d_result=None
             return {"segmentation":result},None
         if op=="segmentation_status":
             model=r.get("model","pphumanseg")
@@ -159,6 +178,7 @@ class Engine:
             self.tracker.reset("ordered_vo_run")
             self.last_evaluated_index=None
             self.cached_temporal=None
+            self.tracker_2d=None;self.tracker_2d_key=None;self.tracker_2d_result=None
             return {"algorithm":self.vo.method,"units":"arbitrary"},None
         if op=="vo_finish":
             if self.vo is None or not self.vo.rows: raise ValueError("No VO run to export")
@@ -199,7 +219,7 @@ class Engine:
         if not isinstance(r.get("index"),int) or isinstance(r.get("index"),bool):
             raise ValueError("Frame index must be an integer")
         requested_view=r.get("view","rgb")
-        if requested_view not in {"rgb","segmentation","detection","surround"}:
+        if requested_view not in {"rgb","segmentation","detection","surround","motion","quality","stereo"}:
             raise ValueError("Unknown camera view")
         preview_width=r.get("preview_width",960)
         if not isinstance(preview_width,int) or isinstance(preview_width,bool) or not 320<=preview_width<=1920:
@@ -261,13 +281,52 @@ class Engine:
             # This row is also owned by vo.rows; reports keep the exact
             # rule outputs from ordered replay, with their explicit GT source.
             result["pose"]["events"]=result["events"]
-        if not r.get("image",True):
+        needs_pixel_tracking=requested_view=="detection" and r.get("tracker_2d","off")!="off"
+        if not r.get("image",True) and not needs_pixel_tracking:
             result.update({"image_bytes":0,"performance":{"stages_ms":stages,
                 "worker_total_ms":(time.perf_counter()-started)*1000,"frame_cache_hit":frame_hit,
                 "temporal_cache_hit":temporal_hit,"cache_bytes":self.cache_bytes(),
                 "scope":"worker computation; excludes JSON serialization, IPC and rendering"}})
             return result,None
         result["view"]="rgb"
+        tool_started=time.perf_counter()
+        if requested_view in {"motion","quality","stereo"}:
+            key=(i,requested_view,selected_model)
+            tool_hit=key in self.tool_cache
+            if tool_hit:
+                image,information=self.tool_cache[key]
+                information={**information,"cache_hit":True}
+            else:
+                if requested_view=="motion":
+                    from studio_vision_tools import dense_flow
+                    if getattr(self.source,"independent_images",False):
+                        raise ValueError("Optical flow needs a temporal image pair, not independent still samples")
+                    previous=self.previous_image(i)
+                    method="dis" if selected_model=="flow_dis" else "farneback"
+                    image,information=dense_flow(previous,image,method)
+                    information.update(reference_index=i-1 if i else None,reference_timestamp_ns=self.source.timestamp_ns(i-1) if i and hasattr(self.source,"timestamp_ns") else None,
+                        current_timestamp_ns=timestamp_ns,metric_velocity_available=False)
+                elif requested_view=="quality":
+                    from studio_vision_tools import image_quality
+                    previous=self.previous_image(i) if not getattr(self.source,"independent_images",False) else None
+                    information=image_quality(image,previous)
+                    image=image.copy()
+                    cv2.putText(image,"CAMERA QUALITY / heuristic measurements",(12,26),cv2.FONT_HERSHEY_SIMPLEX,.6,(80,225,245),1,cv2.LINE_AA)
+                else:
+                    from studio_stereo import stereo_depth
+                    if not hasattr(self.source,"secondary_frame"):
+                        raise ValueError("Stereo depth needs an explicitly calibrated rectified left/right dataset")
+                    right,detail=self.source.secondary_frame(i)
+                    if right is None or detail.get("rectified") is not True:
+                        raise ValueError("Stereo depth needs matching rectified and synchronized camera inputs")
+                    image,information,_=stereo_depth(image,right,fx=detail.get("fx"),baseline_m=detail.get("baseline_m"),rectified=True,
+                        cx_left=detail.get("cx_left"),cx_right=detail.get("cx_right"))
+                    information["camera_pair"]=detail
+                information={**information,"cache_hit":False}
+                self.tool_cache.clear();self.tool_cache[key]=(image,information)
+            result["view"]=requested_view if information.get("available",True) else "rgb"
+            result[requested_view]=information
+            stages[requested_view]=(time.perf_counter()-tool_started)*1000
         stage=time.perf_counter()
         segmentation_hit=False
         if requested_view=="segmentation":
@@ -326,11 +385,34 @@ class Engine:
                     detections,information=self.extra_models[model].predict(image)
                     self.detection_cache[model]=(detections,dict(information))
                 image=image.copy()
+                tracker_method=r.get("tracker_2d","off")
+                if tracker_method not in {"off","iou","kalman_iou"}:raise ValueError("Unknown pixel-space tracker")
+                if tracker_method!="off":
+                    from studio_vision_tools import Tracker2D
+                    tracker_key=(i,model,tracker_method)
+                    if self.tracker_2d_key==tracker_key:
+                        tracks,tracking=self.tracker_2d_result
+                        tracking={**tracking,"cache_hit":True}
+                    else:
+                        if self.tracker_2d is None or self.tracker_2d_key is None or self.tracker_2d_key[1:]!=(model,tracker_method):
+                            self.tracker_2d=Tracker2D(tracker_method)
+                        elif getattr(self.source,"independent_images",False):self.tracker_2d.reset("independent_images")
+                        elif i!=self.tracker_2d_key[0]+1:self.tracker_2d.reset("preview_seek")
+                        tracks,tracking=self.tracker_2d.update(detections,timestamp_ns)
+                        tracking={**tracking,"cache_hit":False}
+                        self.tracker_2d_key=tracker_key;self.tracker_2d_result=(tracks,tracking)
+                    result["tracks_2d"],result["tracking_2d"]=tracks,tracking
+                else:
+                    self.tracker_2d=None;self.tracker_2d_key=None;self.tracker_2d_result=None
                 for item in detections:
                     x0,y0,x1,y1=np.asarray(item["bbox_xyxy"],int)
                     cv2.rectangle(image,(x0,y0),(x1,y1),(88,224,255),2)
                     label=f'{item["class_name"]} {item["confidence"]:.2f}'
                     cv2.putText(image,label,(max(0,x0),max(15,y0-5)),cv2.FONT_HERSHEY_SIMPLEX,.5,(88,224,255),1,cv2.LINE_AA)
+                for track in result.get("tracks_2d",[]):
+                    x0,y0,x1,y1=np.asarray(track["bbox_xyxy"],int)
+                    cv2.rectangle(image,(x0,y0),(x1,y1),(245,190,80),1)
+                    cv2.putText(image,"ID "+str(track["track_id"]),(max(0,x0),max(15,y1+15)),cv2.FONT_HERSHEY_SIMPLEX,.5,(245,190,80),1,cv2.LINE_AA)
                 result["view"]="detection"
                 result["detections_2d"]=detections
                 information.update(available=True,cache_hit=detection_hit)
@@ -338,9 +420,14 @@ class Engine:
                 information={"kind":"prediction","model":model,"source":model,"available":False,"error":str(error)}
             result["detection"]=information
         stages["detection"]=(time.perf_counter()-stage)*1000
+        if not r.get("image",True):
+            result.update(image_bytes=0,performance={"stages_ms":stages,"worker_total_ms":(time.perf_counter()-started)*1000,
+                "frame_cache_hit":frame_hit,"temporal_cache_hit":temporal_hit,"cache_bytes":self.cache_bytes(),
+                "scope":"worker computation; pixel tracking processed even when preview transfer is skipped"})
+            return result,None
         stage=time.perf_counter()
         if r.get("overlays",True):
-            if image is self.cached_frame[0]: image=image.copy()
+            if image is self.cached_frame[0] or requested_view in {"motion","quality","stereo"}: image=image.copy()
             for point in points[:400]: cv2.circle(image,tuple(np.asarray(point,dtype=int)),2,(155,225,100),-1)
             for box in boxes:
                 uv,valid=self.source.project_box(box) if hasattr(self.source,"project_box") else project(corners(box),self.source.k)

@@ -20,6 +20,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import ssl
+import sys
 import struct
 import tarfile
 import urllib.request
@@ -28,6 +29,9 @@ import zipfile
 import zlib
 
 import certifi
+
+if __name__=="__main__":
+    sys.modules.setdefault("fetch_examples",sys.modules[__name__])
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CACHE = PROJECT_ROOT / ".cache" / "examples"
@@ -269,7 +273,10 @@ def extract_zip(remote, info, root, name):
 
 
 def load_catalog():
-    return json.loads((PROJECT_ROOT/"config/datasets.json").read_text())
+    catalog=json.loads((PROJECT_ROOT/"config/datasets.json").read_text())
+    extra=PROJECT_ROOT/"config/additional_datasets.json"
+    if extra.is_file():catalog["datasets"].extend(json.loads(extra.read_text())["datasets"])
+    return catalog
 
 
 def json_file(root, name, value, *, replace=False):
@@ -743,7 +750,18 @@ def fetch_surround(item,cache,budget):
     return {"dataset":item["id"],"path":str(root),"frames":1,"cameras":4}
 
 
-SAMPLERS={"camvid":fetch_camvid,"tum_prefix":fetch_tum,"kitti_raw":fetch_kitti_raw,"surround_avm":fetch_surround}
+def fetch_stereo(item,cache,budget):
+    from studio_sample_tools import fetch_kitti_stereo
+    return fetch_kitti_stereo(item,cache,budget)
+
+
+def fetch_redwood(item,cache,budget):
+    from studio_sample_tools import fetch_redwood_rgbd
+    return fetch_redwood_rgbd(item,cache,budget)
+
+
+SAMPLERS={"camvid":fetch_camvid,"tum_prefix":fetch_tum,"kitti_raw":fetch_kitti_raw,"surround_avm":fetch_surround,
+          "kitti_stereo":fetch_stereo,"redwood_rgbd":fetch_redwood}
 
 
 def fetch_dataset(dataset_id,cache=DEFAULT_CACHE,progress=None,cancel=None,max_bytes=DEFAULT_LIMIT):

@@ -543,6 +543,12 @@ def detect_source(path):
     path=Path(path).expanduser().resolve()
     root=path if path.is_dir() else path.parent
     candidates=[root,root.parent,root.parent.parent]
+    if (path.is_dir() or path.name=="stereo.json") and (root/"stereo.json").is_file():
+        from studio_extra_sources import StereoSource
+        return StereoSource(root)
+    if (path.is_dir() or path.name=="rgbd.json") and (root/"rgbd.json").is_file():
+        from studio_rgbd_preview import RgbdPreviewSource
+        return RgbdPreviewSource(root)
     if (path.is_dir() or path.name=="surround.json") and (root/"surround.json").is_file():
         from studio_surround import SurroundSource
         return SurroundSource(root)

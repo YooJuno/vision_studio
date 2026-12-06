@@ -1,13 +1,18 @@
 # 실행 화면: 출처, 결과의 의미, 재현 방법
 
-기존 일곱 화면과 새 4카메라 AVM 화면의 설명이다. 네이티브 앱 화면은 macOS / Apple M1 Pro / OpenGL에서 캡처했고, 딥러닝 결과는 CPU로 실제 추론했다. 세 모델 비교 이미지는 같은 입력에서 얻은 결과를 나란히 배치한 파생 이미지다.
+카메라·AVM·3D 지도·스테레오·경로 계획 화면의 설명이다. 네이티브 앱은 macOS / Apple M1 Pro / OpenGL에서 캡처했고, 딥러닝은 CPU로 실제 추론했다. [실제 GIF 네 개와 생성·출처 기록](demos/README.md), [현재 기술 구성](technology.md), [Scene / maps 사용법](workbench.md)을 함께 제공한다.
 
 ## 사진 위치와 공개 범위
 
-합성 장면과 원본 데이터가 보이지 않는 앱 UI는 `docs/images`에 포함한다. KITTI·CamVid·AVM 예제 원본이 보이는 캡처와 모델 비교 이미지는 ignored `.cache`에 보관한다. 따라서 GitHub에는 아래 여덟 화면의 **설명과 재현 명령**이 있고, 실제 데이터가 보이는 사진 파일은 로컬에 있다. GitHub에서 없는 이미지를 깨진 링크로 표시하지 않도록 로컬 파일 경로는 코드로 적었다.
+합성 장면·격자·UI 사진은 `docs/images`에 포함한다. 선별한 AVM·KITTI GIF는 [미디어별 이용 조건](demos/README.md#licenses)과 함께 `docs/demos`에 포함한다. 기존 실제 데이터 PNG·CamVid 모델 비교·새 Redwood RGB-D 사진은 ignored `.cache`에 보관한다. GitHub에 없는 사진은 깨진 이미지 링크 대신 재현 가능한 로컬 경로로 적었다.
 
 | 화면 | 입력·결과 출처 | 로컬 PNG 경로 또는 저장소 이미지 |
 | --- | --- | --- |
+| [9. 3D 결과 작업 화면](#scene-maps) | 생성한 GT 박스·vector·voxel fixture, SceneSnapshot 표시 | [저장소 이미지](images/scene-workbench.png) |
+| [10. RGB-D 지도·위치 추정](#rgbd-map) | 실제 depth·ORB/PnP 점군과 제외한 RGB 질의 | `.cache/rgbd-map.png` |
+| [11. 격자 지도·경로](#navigation-grid) | 생성한 metric ray, 실제 occupancy·A* 계산 | [저장소 이미지](images/navigation-grid.png) |
+| [12. 스테레오 깊이](#stereo-depth) | KITTI 실제 좌우 영상·보정·시각 + SGBM | `.cache/stereo-depth.png` |
+| [13. 광류](#optical-flow) | KITTI 실제 연속 영상 + DIS | `.cache/optical-flow.png` |
 | [8. 실제 4카메라 AVM](#surround) | 공개 실제 어안 이미지 + 원본 보정·바닥 합성 | `.cache/surround-native.png` |
 | [1. YOLOX 객체 인식](#yolox) | CamVid 영상 + 실제 2D 모델 예측 | `.cache/yolox-native.png` |
 | [2. TwinLiteNet 도로·차선](#twinlitenet) | KITTI Raw 영상 + 실제 분할 예측 | `.cache/twinlitenet-native.png` |
@@ -41,6 +46,57 @@ PNG가 필요하면 Pillow가 설치된 환경에서 파일 형식만 변환한�
 
 ```sh
 python3 -c 'from PIL import Image; Image.open(".cache/yolox-native.ppm").save(".cache/yolox-native.png")'
+```
+
+<a id="scene-maps"></a>
+
+## 9. 3D 인식 결과 검토
+
+![실제 앱의 합성 SceneSnapshot 박스·vector·voxel 표시](images/scene-workbench.png)
+
+`./build/vision_studio --demo --view workbench --screenshot .cache/scene-workbench.ppm --quit-after 4`로 재현한다. [생성한 예제 JSON](../config/demo_scene.json)의7개 GT 객체·4개 vector polyline·180개 occupied cell을 표시한다. full quaternion 박스와 occupied voxel 중심의 표시이며 multi-view 학습 모델의 추론 결과는 아니다. 가져오기·내보내기와 provenance 의미는 [작업 화면 안내](workbench.md)에 있다.
+
+<a id="rgbd-map"></a>
+
+## 10. 실제 RGB-D의 metric 지도와 시각 위치 추정
+
+**사진:** `.cache/rgbd-map.png`. `redwood_rgbd`의 frame0–3 RGB/depth에서 추정한 metric pose와 colored cloud다. 제공된 예제 PLY나 GT pose를 복사한 지도가 아니다. frame4는 융합에서 제외하고 RGB feature를 landmark map에 질의했다. 실제207 PnP inliers·재투영 RMSE 약1.407px이며 GT 위치 오차 수치는 아니다.
+
+```sh
+./build/vision_studio --map-rgbd .cache/examples/redwood_rgbd \
+  --map-frames 4 --localize-frame 4 --screenshot .cache/rgbd-map.ppm --quit-after 4
+```
+
+원본 clock·gravity가 미확인이라 순서용 synthetic time과 `grid.available:false`를 보존한다. loop closure/full SLAM/실제 로봇 주행 결과는 아니다.
+
+<a id="navigation-grid"></a>
+
+## 11. metric occupancy grid와 A*
+
+![실제 생성 fixture의 occupancy·경로 계획 화면](images/navigation-grid.png)
+
+`./build/vision_studio --demo --nav-demo --screenshot .cache/navigation-grid.ppm --quit-after 4`로 재현한다. 알려진 바닥·중력·ray 입력에서 밝은 free·검정 occupied·회색 unknown을 계산하고, 장애물 팽창과 unknown 차단을 적용해 빨간 경로를 구했다. 실제 방을 촬영해 만든 지도가 아닌 합성 geometry 검사다. Nav2용 PGM/YAML 왕복을 검증했으며 로봇 명령은 보내지 않는다.
+
+<a id="stereo-depth"></a>
+
+## 12. 실제 KITTI stereo 깊이
+
+**사진:** `.cache/stereo-depth.png`. camera02/03 frame3, 양쪽 원본 ns·full translation 보정으로 추가 rectify한 뒤 SGBM을 계산했다. color는 optical-Z meter의0–100m 시각화, 검정은 invalid다. 실제 입력16쌍에서 valid fraction 약71–81%를 확인했으며 GT depth 정확도 평가는 별도다.
+
+```sh
+./build/vision_studio --input .cache/examples/kitti_stereo_0005_16 \
+  --view stereo --model stereo_sgbm --frame 3 --screenshot .cache/stereo-depth.ppm --quit-after 4
+```
+
+<a id="optical-flow"></a>
+
+## 13. 실제 KITTI dense optical flow
+
+**사진:** `.cache/optical-flow.png`. 실제 frame29→30에 DIS를 실행했다. 색상은 영상 내 이동 방향, 밝기는 시각화용 상대 크기다. 값은 px/frame이며 자차 속도나 물체의 m/s를 뜻하지 않는다. [Farneback/DIS·품질·추적 사용법](workbench.md#광류영상-품질스테레오2d-추적)을 참고한다.
+
+```sh
+./build/vision_studio --input .cache/examples/kitti_raw_0005_120 \
+  --view motion --model flow_dis --frame 30 --screenshot .cache/optical-flow.ppm --quit-after 4
 ```
 
 <a id="yolox"></a>

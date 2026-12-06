@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "case": "surround",
+  "provenance": {
+    "source": "Zhao Liang four-camera AVM example, MIT, copyright 2020 Zhao Liang",
+    "kind": "still_group_algorithm_comparison",
+    "capture_timestamps_available": false,
+    "license": "MIT upstream example; Studio UI MIT",
+    "source_url": "https://github.com/neozhaoliang/surround-view-system-introduction/tree/d7abb757203f608901b461eda4c6a5364e71d0d1"
+  },
+  "capture": "Native OpenGL framebuffer snapshots at sampled source times; replayed prefixes preserve VO/ADAS history",
+  "playback": "Presentation GIF; sampled timing and GIF quantization are not live processing FPS",
+  "nominal_fps": 1.0,
+  "source_snapshots": 5,
+  "gif_frames": 5,
+  "duration_ms": 5000,
+  "dimensions": [
+    1100,
+    628
+  ],
+  "bytes": 647391,
+  "sha256": "31e9c3ddbb9aeb989294642c78513411ad79b8234c974d165abdb63b44737002",
+  "pillow": "11.1.0",
+  "capture_wall_seconds": 5.890615374984918,
+  "frames": [
+    {
+      "index": 0,
+      "mode": "avm_hard",
+      "timestamp_ns": null,
+      "frame_sha256": "fa0a561e11159b608db8f9b8f2a33ae5073d81579692719a5fa7788eb76f80c3",
+      "command": [
+        "build/vision_studio",
+        "--input",
+        ".cache/examples/surround_avm_example",
+        "--view",
+        "surround",
+        "--model",
+        "avm_hard",
+        "--preview-width",
+        "1280",
+        "--screenshot",
+        ".cache/demo-capture/surround-86496916d4/frame-0000.ppm",
+        "--quit-after",
+        "2"
+      ]
+    },
+    {
+      "index": 0,
+      "mode": "avm_feather",
+      "timestamp_ns": null,
+      "frame_sha256": "276ee866ae7e22e99d4d66377499caf052fba818113f1a48b8ead97009921274",
+      "command": [
+        "build/vision_studio",
+        "--input",
+        ".cache/examples/surround_avm_example",
+        "--view",
+        "surround",
+        "--model",
+        "avm_feather",
+        "--preview-width",
+        "1280",
+        "--screenshot",
+        ".cache/demo-capture/surround-86496916d4/frame-0001.ppm",
+        "--quit-after",
+        "2"
+      ]
+    },
+    {
+      "index": 0,
+      "mode": "avm_feather_gain",
+      "timestamp_ns": null,
+      "frame_sha256": "75e180807a04b2f22483d0eac4702817e3fdccd861d7544cb4e20fd4bfefd4e8",
+      "command": [
+        "build/vision_studio",
+        "--input",
+        ".cache/examples/surround_avm_example",
+        "--view",
+        "surround",
+        "--model",
+        "avm_feather_gain",
+        "--preview-width",
+        "1280",
+        "--screenshot",
+        ".cache/demo-capture/surround-86496916d4/frame-0002.ppm",
+        "--quit-after",
+        "2"
+      ]
+    },
+    {
+      "index": 0,
+      "mode": "avm_coverage",
+      "timestamp_ns": null,
+      "frame_sha256": "c970e3c089a4e5e69997c9b870ba3734be7f5b2f25ba63f98c4a0f618f048d02",
+      "command": [
+        "build/vision_studio",
+        "--input",
+        ".cache/examples/surround_avm_example",
+        "--view",
+        "surround",
+        "--model",
+        "avm_coverage",
+        "--preview-width",
+        "1280",
+        "--screenshot",
+        ".cache/demo-capture/surround-86496916d4/frame-0003.ppm",
+        "--quit-after",
+        "2"
+      ]
+    },
+    {
+      "index": 0,
+      "mode": "avm_undistorted",
+      "timestamp_ns": null,
+      "frame_sha256": "1d0d521a49cf23f8d022e912147750ee801867929c4935ba97fd377f5869e380",
+      "command": [
+        "build/vision_studio",
+        "--input",
+        ".cache/examples/surround_avm_example",
+        "--view",
+        "surround",
+        "--model",
+        "avm_undistorted",
+        "--preview-width",
+        "1280",
+        "--screenshot",
+        ".cache/demo-capture/surround-86496916d4/frame-0004.ppm",
+        "--quit-after",
+        "2"
+      ]
+    }
+  ]
+}

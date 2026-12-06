@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "datasets": [
+    {
+      "id": "kitti_stereo_0005_16",
+      "name": "KITTI Raw 0005 — 16 calibrated stereo pairs",
+      "format": "calibrated_stereo",
+      "task": "stereo_depth_and_monocular_left_vo",
+      "sensors": ["camera02", "camera03"],
+      "license": "CC BY-NC-SA3.0",
+      "license_url": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+      "homepage": "https://www.cvlibs.net/datasets/kitti/raw_data.php",
+      "sample_path": ".cache/examples/kitti_stereo_0005_16",
+      "download_command": "python3 python/fetch_examples.py --dataset kitti_stereo_0005_16 --max-bytes 60000000",
+      "sampler": "kitti_stereo",
+      "status": "sampler_available",
+      "download_supported": true,
+      "download_estimate_bytes": 32000000,
+      "notes": "16 same-drive camera02/03 pairs. Exact per-camera recorded clocks and skew are checked. Original P2/P3 fourth columns yield full relative T, including small y/z offsets; an additional cv2.stereoRectify produces strictly horizontal pairs. Metric StereoSGBM depth is separate from arbitrary-scale monocular-left VO. No pose, IMU, LiDAR or object/semantic labels supplied.",
+      "source": {
+        "archive_url": "https://s3.eu-central-1.amazonaws.com/avg-kitti/raw_data/2011_09_26_drive_0005/2011_09_26_drive_0005_sync.zip",
+        "archive_bytes": 645940900,
+        "archive_etag": "\"6a880679a3e3eda8a0ef83abc5354eb1-78\"",
+        "archive_camera_root": "2011_09_26/2011_09_26_drive_0005_sync/image_02/",
+        "archive_right_camera_root": "2011_09_26/2011_09_26_drive_0005_sync/image_03/",
+        "calibration_archive_url": "https://s3.eu-central-1.amazonaws.com/avg-kitti/raw_data/2011_09_26_calib.zip",
+        "calibration_archive_root": "2011_09_26/",
+        "start_frame": 0,
+        "frame_count": 16,
+        "max_skew_ns": 5000000
+      }
+    },
+    {
+      "id": "redwood_rgbd",
+      "name": "Open3D Redwood example — 5 registered RGB-D pairs",
+      "format": "rgbd_manifest",
+      "task": "metric_rgbd_odometry_mapping_example",
+      "sensors": ["rgb_camera", "registered_depth"],
+      "license": "Dataset sample redistribution terms unconfirmed; Open3D code MIT is separate",
+      "homepage": "https://www.open3d.org/docs/release/tutorial/data/redwood.html",
+      "sample_path": ".cache/examples/redwood_rgbd",
+      "download_command": "python3 python/fetch_examples.py --dataset redwood_rgbd --max-bytes 5000000",
+      "sampler": "redwood_rgbd",
+      "status": "sampler_available",
+      "download_supported": true,
+      "download_estimate_bytes": 3772513,
+      "notes": "Five official Open3D example RGB/depth pairs, original PrimeSense intrinsics, 1000 depth units/m. No original capture timestamps are supplied: explicit synthetic index ordering is metadata only, never measured speed. Gravity is unknown. Original odometry/trajectory logs are reference files and are not promoted to ground truth. Local ignored cache; no sample-data redistribution rights inferred from the code license.",
+      "source": {
+        "archive_url": "https://github.com/isl-org/open3d_downloads/releases/download/20220301-data/SampleRedwoodRGBDImages.zip",
+        "archive_bytes": 3772513,
+        "archive_sha256": "4f161ba04d81cbe628fc69dac20552749f1b255b0090fe51c766e5d02355937b"
+      }
+    }
+  ]
+}

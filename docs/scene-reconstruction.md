@@ -10,6 +10,9 @@
 | 카메라·3D 뷰 | OpenGL 네이티브 뷰, 합성/KITTI GT 3D 박스, 궤적 표시 | 3D 박스의 출처는 제공된 정답 라벨 |
 | 이동 추정 | ORB/KLT 단안 VO와 실제 KITTI 연속 120프레임 실행 | 임의 scale, loop closure 없음. metric ego pose 제공기로 간주하지 않음 |
 | 기존 객체 추적 | 제공된 3D 박스에 대한 CV-greedy 연관 | 입력 GT 박스 기반이며 ego-motion 보정 없이 카메라 상대 속도를 계산 |
+| 영상 도구·깊이 | 2D Kalman/IoU 추적, DIS/Farneback, 품질 heuristic, 실제 KITTI stereo16쌍의 SGBM | optical flow·2D 속도는 픽셀 단위, 보정·시간을 검사한 stereo optical-Z는 미터 |
+| metric mapping·localization | 실제 registered RGB-D의 ORB+PnP VO·colored cloud·landmark 지도 질의 | loop closure 없는 기준선. [3D/2D 지도와 위치 추정](visual-navigation.md) |
+| 3D 결과 검토 | SceneSnapshot box·vector·occupied voxel 중심 가져오기/내보내기, teacher→camera 투영 | [Scene / maps](workbench.md). 외부 prediction의 선언과 출처를 보존하며 모델 실행을 대신하지 않음 |
 | 2D 딥러닝 | Models 탭과 YOLOX/NanoDet 픽셀 박스, PPHumanSeg·DeepLab·SegFormer 분할, TwinLiteNet 주행 영역·차선 예측 연결·실행 확인 | 실제 모델 출력이지만 결과는 영상 좌표. TwinLite의 차선 마스크는 차선별 ID·곡선·미터 거리가 아님 |
 | 학습 기반 3D 인식·vector map·occupancy | 아래 연구 후보 | **`status: reference`, `installed: false`**. 이 문서 작성으로 설치·어댑터 실행·로컬 벤치마크를 완료하지 않음 |
 

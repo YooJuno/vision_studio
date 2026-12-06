@@ -23,7 +23,7 @@ struct Texture {std::uintptr_t handle{};int width{},height{};};
 class Renderer {
 public:
   virtual ~Renderer()=default;
-  virtual Texture UploadImage(const std::vector<std::uint8_t>& rgba,int width,int height)=0;
+  virtual Texture UploadImage(const std::vector<std::uint8_t>& rgba,int width,int height,unsigned slot=0)=0;
   virtual Texture Draw(const Scene&,const Camera&,int width,int height)=0;
   virtual void BeginWindow(int width,int height)=0;
   virtual void Screenshot(const std::filesystem::path& path,int width,int height)=0;

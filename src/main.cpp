@@ -29,10 +29,12 @@ std::vector<Json> Catalog(const std::filesystem::path&root) {
   return catalog;
 }
 std::vector<Json> Datasets(const std::filesystem::path&root) {
-  std::ifstream file(root/"config"/"datasets.json");
-  if(!file)return {};
-  try{Json data;file>>data;return data.at("datasets").get<std::vector<Json>>();}
-  catch(const std::exception&){return {};}
+  std::vector<Json> result;
+  for(const auto&name:{"datasets.json","additional_datasets.json"}) {
+    std::ifstream file(root/"config"/name);if(!file)continue;
+    try{Json data;file>>data;for(const auto&e:data.at("datasets"))result.push_back(e);}catch(const std::exception&){}
+  }
+  return result;
 }
 void Text(const std::string&s){ImGui::TextUnformatted(s.c_str());}
 void Muted(const std::string&s){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",s.c_str());ImGui::PopTextWrapPos();}
@@ -112,6 +114,13 @@ struct Ui {
   bool playing{},overlays{true},tracking{true},landmarks{true},metric{};
   bool needs_frame{};
   bool models_requested{};
+  int flow_method{},tracker_2d{},mapping_frames{4},localization_frame{4};
+  char work_path[4096]{},teacher_camera[4096]{},export_folder[4096]{},landmark_map[4096]{};
+  float start_xy[2]{1,0},goal_xy[2]{8,-2},inflation_m{.2f};
+  Camera work_camera;
+  Texture work_image;
+  Scene work_scene;
+  std::uint64_t work_uploaded=~std::uint64_t(0),work_built=~std::uint64_t(0);
   int download_budget_mb{160};
   char dataset_folder[4096]{},import_path[4096]{};
   std::string settings_error;
@@ -128,8 +137,11 @@ struct Ui {
   double last_advance{};
   std::size_t fitted_runs{};
   std::uint64_t pending_ticket{},seen_generation=~std::uint64_t(0);
-  std::string View()const{return view==1?"segmentation":view==2?"detection":view==3?"surround":"rgb";}
+  std::string View()const{return view==1?"segmentation":view==2?"detection":view==3?"surround":view==4?"motion":view==5?"quality":view==6?"stereo":"rgb";}
   std::string Model()const {
+    if(view==4)return flow_method?"flow_dis":"flow_farneback";
+    if(view==5)return "quality_metrics";
+    if(view==6)return "stereo_sgbm";
     if(view==3){const char*modes[]={"avm_feather","avm_feather_gain","avm_hard","avm_coverage","avm_undistorted"};return modes[avm_mode];}
     if(view==2)return detector?"yolox_s":"nanodet";
     return model==1?"pphumanseg":model==2?"deeplabv3_mobilenet":model==3?"segformer_b0_cityscapes":model==4?"twinlitenet":"annotation";
@@ -139,7 +151,8 @@ struct Ui {
     else {view=1;model=id=="pphumanseg"?1:id=="deeplabv3_mobilenet"?2:id=="segformer_b0_cityscapes"?3:id=="twinlitenet"?4:0;}
     needs_frame=true;
   }
-  void Request(Backend&backend,const Snapshot&s,int index){pending_ticket=backend.Frame(index,overlays,View(),Model(),s.source_generation,preview_width);}
+  void Request(Backend&backend,const Snapshot&s,int index){const char*methods[]={"off","iou","kalman_iou"};
+    pending_ticket=backend.Frame(index,overlays,View(),Model(),s.source_generation,preview_width,{{"tracker_2d",methods[tracker_2d]}});}
   void Frame(Backend&backend,const Snapshot&s){Request(backend,s,s.index);}
 };
 void EventFeed(const Snapshot&s) {
@@ -203,8 +216,9 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
   bool changed=ImGui::Checkbox("GT boxes / feature tracks",&u.overlays);
   ImGui::Checkbox("Tracking output",&u.tracking);
   ImGui::Checkbox("Synthetic scene landmarks",&u.landmarks);
-  ImGui::SetNextItemWidth(-1);const char*views[]={"Camera RGB","Segmentation overlay","2D detection predictions"};
-  changed|=ImGui::Combo("##ImageView",&u.view,views,3);
+  ImGui::SetNextItemWidth(-1);const char*views[]={"Camera RGB","Segmentation overlay","2D detection predictions","Dense optical flow","Image quality metrics","Stereo depth (SGBM)"};
+  int selected=u.view>=4?u.view-1:std::min(u.view,2);
+  if(ImGui::Combo("##ImageView",&selected,views,6)){u.view=selected>=3?selected+1:selected;changed=true;}
   ImGui::SetNextItemWidth(-1);
   const char*resolutions[]={"Preview: 640 px","Preview: 960 px","Preview: 1280 px"};
   int resolution=u.preview_width<=640?0:u.preview_width<=960?1:2;
@@ -218,6 +232,18 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
     ImGui::SetNextItemWidth(-1);const char*detectors[]={"NanoDet (COCO80)","YOLOX-s (COCO80)"};
     changed|=ImGui::Combo("##Detector",&u.detector,detectors,2);
     if(ImGui::Button("Install detector weights",{-1,0})){backend.InstallModel(u.Model());u.needs_frame=true;}
+    const char*trackers[]={"Tracking off","IoU association","Kalman + IoU association"};
+    ImGui::SetNextItemWidth(-1);changed|=ImGui::Combo("##Tracker2D",&u.tracker_2d,trackers,3);
+    Muted("Sequential frames preserve IDs. Seeking resets tracker state.");
+  } else if(u.view==4) {
+    const char*flows[]={"Farneback dense flow","DIS dense flow"};
+    ImGui::SetNextItemWidth(-1);changed|=ImGui::Combo("##Flow",&u.flow_method,flows,2);
+    Muted("Previous to current frame, pixels/frame; image motion is not vehicle speed.");
+  } else if(u.view==5) {
+    Muted("Brightness, clipping and blur heuristics. Inspect thresholds for the camera and scene.");
+  } else if(u.view==6) {
+    Muted("Requires calibrated, synchronized stereo.json input. Depth units: meters.");
+    if(!s.source.value("stereo_supported",false))Muted("Choose the KITTI stereo example in Datasets.");
   }
   if(changed&&!s.source.empty())u.Frame(backend,s);
   ImGui::EndDisabled();
@@ -243,7 +269,8 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
   const bool vo_supported=s.source.value("vo_supported",true)&&s.source.value("count",0)>=2;
   ImGui::BeginDisabled(s.busy||s.source.empty()||!vo_supported);
   if(ImGui::Button("Run ordered sequence",{-1,0})) {
-    u.playing=false;backend.Run(u.method?"klt_vo":"orb_vo",u.limit,u.View(),u.Model(),u.overlays,u.preview_width);
+    const char*trackers[]={"off","iou","kalman_iou"};
+    u.playing=false;backend.Run(u.method?"klt_vo":"orb_vo",u.limit,u.View(),u.Model(),u.overlays,u.preview_width,trackers[u.tracker_2d]);
   }
   ImGui::EndDisabled();
   if(!s.source.empty()&&!vo_supported)Muted(Field(s.source,"vo_unavailable_reason",s.source.value("independent_images",false)?
@@ -266,7 +293,7 @@ void Sidebar(Ui&u,Backend&backend,const Snapshot&s) {
 void CameraPanel(Ui&u,const Snapshot&s) {
   ImGui::Text("CAMERA  /  %s",Field(s.frame,"camera_view","front").c_str());
   ImGui::SameLine();Muted(Field(s.frame,"view","rgb")=="segmentation"?"segmentation":
-    Field(s.frame,"view","rgb")=="detection"?"2D model predictions":"RGB + annotations");
+    Field(s.frame,"view","rgb")=="detection"?"2D model predictions":Field(s.frame,"view","rgb"));
   auto size=ImGui::GetContentRegionAvail();float width=size.x;
   if(u.image.handle)ImGui::Image(ImTextureID(u.image.handle),{width,width*float(u.image.height)/u.image.width});
   else {ImGui::Dummy({width,width*.5625f});Muted("Waiting for the camera worker...");}
@@ -325,6 +352,9 @@ void CameraPanel(Ui&u,const Snapshot&s) {
     }
   }
   if(s.frame.contains("ego_speed_mps")&&s.frame.at("ego_speed_mps").is_number())ImGui::Text("Known ego speed: %.2f m/s",s.frame.at("ego_speed_mps").get<double>());
+  for(const auto*key:{"motion","quality","stereo","tracking_2d"})if(s.frame.contains(key)) {
+    if(ImGui::CollapsingHeader(key,ImGuiTreeNodeFlags_DefaultOpen))ImGui::TextWrapped("%s",s.frame.at(key).dump(2).c_str());
+  }
   if(s.source.value("synthetic",false))Muted("Test geometry and GT labels; not AI detection.");
   if(s.frame.contains("tracking")) {
     const auto&t=s.frame.at("tracking");
@@ -457,6 +487,90 @@ void SurroundPanel(Ui&u,Backend&backend,const Snapshot&s,const std::vector<Json>
     float scale=std::min(area.x/float(u.image.width),area.y/float(u.image.height));
     ImGui::Image(ImTextureID(u.image.handle),{u.image.width*scale,u.image.height*scale});
   } else Muted("Waiting for AVM projection...");
+  ImGui::EndChild();ImGui::EndTable();
+}
+void WorkbenchPanel(Ui&u,Backend&backend,const Snapshot&s,Renderer&renderer) {
+  const auto&workspace=*s.workspace;
+  const std::string kind=Field(workspace,"kind","empty");
+  Text("SCENE & NAVIGATION WORKBENCH  /  "+kind);
+  if(!ImGui::BeginTable("WorkbenchColumns",3,ImGuiTableFlags_Resizable))return;
+  ImGui::TableSetupColumn("Tools",ImGuiTableColumnFlags_WidthFixed,300);
+  ImGui::TableSetupColumn("Metric scene",ImGuiTableColumnFlags_WidthStretch,1.2f);
+  ImGui::TableSetupColumn("Image and report",ImGuiTableColumnFlags_WidthStretch,1);
+  auto request=[&](Json r){if(u.export_folder[0])r["output_dir"]=u.export_folder;u.playing=false;backend.Workbench(std::move(r));};
+  ImGui::TableNextColumn();ImGui::BeginChild("WorkbenchTools",{0,0},true);
+  ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##WorkbenchPath","Scene JSON / RGB-D folder / map YAML",u.work_path,sizeof(u.work_path));
+  ImGui::BeginDisabled(s.busy);
+  ImGui::SeparatorText("3D perception results");
+  if(ImGui::Button("Generated scene example",{-1,0}))request({{"action","scene_demo"}});
+  if(ImGui::Button("Open SceneSnapshot",{-1,0})&&u.work_path[0])request({{"action","scene_open"},{"path",u.work_path}});
+  Muted("Metric boxes, vector polylines and occupied voxel centers. Source and model provenance are retained.");
+  if(ImGui::Button("Export scene JSON",{-1,0}))request({{"action","scene_export"}});
+  ImGui::SeparatorText("RGB-D odometry & 3D map");
+  if(ImGui::Button("Use active RGB-D input",{-1,0}))std::snprintf(u.work_path,sizeof(u.work_path),"%s",Field(s.source,"input_path").c_str());
+  ImGui::SetNextItemWidth(90);ImGui::InputInt("Map frames",&u.mapping_frames);u.mapping_frames=std::clamp(u.mapping_frames,2,500);
+  if(ImGui::Button("Build RGB-D map",{-1,0})&&u.work_path[0])request({{"action","mapping_run"},{"path",u.work_path},{"max_frames",u.mapping_frames}});
+  if(ImGui::Button("Open for stepping")&&u.work_path[0])request({{"action","mapping_open"},{"path",u.work_path},{"max_frames",500}});
+  ImGui::SameLine();if(ImGui::Button("Step"))request({{"action","mapping_step"}});
+  if(ImGui::Button("Export PLY / TUM / landmark map",{-1,0}))request({{"action","mapping_export"}});
+  Muted("ORB + depth + PnP; meters. No loop closure or automatic relocalization.");
+  ImGui::SetNextItemWidth(90);ImGui::InputInt("Query frame",&u.localization_frame);u.localization_frame=std::max(0,u.localization_frame);
+  ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##LandmarkMap","Saved map folder (blank: current map)",u.landmark_map,sizeof(u.landmark_map));
+  if(ImGui::Button("Locate image in landmark map",{-1,0}))request({{"action","localize"},{"index",u.localization_frame},{"map_path",u.landmark_map}});
+  ImGui::SeparatorText("2D occupancy & planning");
+  if(ImGui::Button("Generated grid example",{-1,0}))request({{"action","grid_demo"}});
+  if(ImGui::Button("Open ROS map YAML",{-1,0})&&u.work_path[0])request({{"action","grid_open"},{"path",u.work_path}});
+  ImGui::SetNextItemWidth(-1);ImGui::InputFloat2("Start [m]",u.start_xy);
+  ImGui::SetNextItemWidth(-1);ImGui::InputFloat2("Goal [m]",u.goal_xy);
+  ImGui::SetNextItemWidth(80);ImGui::InputFloat("Robot radius [m]",&u.inflation_m,.05f);u.inflation_m=std::clamp(u.inflation_m,0.f,5.f);
+  if(ImGui::Button("Preview A* route",{-1,0}))request({{"action","plan"},{"start",{u.start_xy[0],u.start_xy[1]}},{"goal",{u.goal_xy[0],u.goal_xy[1]}},{"inflation_m",u.inflation_m}});
+  if(ImGui::Button("Export Nav2 PGM / YAML",{-1,0}))request({{"action","grid_export"}});
+  Muted("Unknown cells block the path. Grid creation requires metric depth, gravity alignment and a known floor.");
+  Muted("Offline path preview; robot commands are not sent.");
+  ImGui::SeparatorText("LiDAR teacher projection");
+  ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##TeacherCamera","Calibrated camera JSON",u.teacher_camera,sizeof(u.teacher_camera));
+  if(ImGui::Button("Project teacher boxes",{-1,0})&&u.teacher_camera[0])request({{"action","teacher_project"},{"path",u.teacher_camera}});
+  if(ImGui::Button("Export unreviewed candidates",{-1,0}))request({{"action","teacher_export"}});
+  Muted("Requires imported teacher predictions, camera calibration and verified geometry. Candidates remain unreviewed.");
+  ImGui::SeparatorText("Export folder");
+  ImGui::SetNextItemWidth(-1);ImGui::InputTextWithHint("##WorkbenchExports","Default: .cache/exports",u.export_folder,sizeof(u.export_folder));
+  ImGui::EndDisabled();ImGui::EndChild();
+  ImGui::TableNextColumn();ImGui::BeginChild("WorkbenchScene",{0,0},true);
+  Text("3D SCENE  /  "+Field(workspace.value("primitives",Json::object()),"frame_id","no scene"));
+  if(u.work_built!=s.workspace_revision) {
+    u.work_scene={};u.work_scene.revision=++u.mesh_revision;
+    const auto primitives=workspace.value("primitives",Json::object());
+    auto color=[](const Json&item){const auto c=item.value("color_rgb",Json::array({70,190,240}));
+      return Color{c.at(0).get<float>()/255,c.at(1).get<float>()/255,c.at(2).get<float>()/255,1};};
+    for(const auto&line:primitives.value("lines",Json::array()))Line(u.work_scene,Position(line.at("start")),Position(line.at("end")),color(line));
+    for(const auto&point:primitives.value("points",Json::array()))u.work_scene.points.push_back(V(Position(point.at("position")),color(point)));
+    const int edges[][2]={{0,1},{1,2},{2,3},{3,0},{4,5},{5,6},{6,7},{7,4},{0,4},{1,5},{2,6},{3,7}};
+    for(const auto&box:primitives.value("boxes",Json::array()))if(box.contains("corners"))
+      for(const auto&edge:edges)Line(u.work_scene,Position(box.at("corners").at(edge[0])),Position(box.at("corners").at(edge[1])),color(box));
+    Vec3 lo{},hi{};bool any=false;
+    auto bounds=[&](const std::vector<Vertex>&v){for(const auto&p:v){Vec3 q{p.x,p.y,p.z};if(!any){lo=hi=q;any=true;}
+      lo={std::min(lo.x,q.x),std::min(lo.y,q.y),std::min(lo.z,q.z)};hi={std::max(hi.x,q.x),std::max(hi.y,q.y),std::max(hi.z,q.z)};}};
+    bounds(u.work_scene.lines);bounds(u.work_scene.points);
+    if(any){u.work_camera.target=Scale(Add(lo,hi),.5);u.work_camera.distance=float(std::max({hi.x-lo.x,hi.y-lo.y,hi.z-lo.z,1.})*1.25);}
+    u.work_built=s.workspace_revision;
+  }
+  if(ImGui::Button(u.work_camera.top?"Perspective":"Top view"))u.work_camera.top=!u.work_camera.top;
+  ImGui::SameLine();Muted("Drag to orbit / pan, wheel to zoom");
+  auto area=ImGui::GetContentRegionAvail();area.y=std::max(100.f,area.y-38);
+  const auto io=ImGui::GetIO();const auto texture=renderer.Draw(u.work_scene,u.work_camera,int(area.x*io.DisplayFramebufferScale.x),int(area.y*io.DisplayFramebufferScale.y));
+  ImGui::Image(ImTextureID(texture.handle),area,{0,1},{1,0});
+  if(ImGui::IsItemHovered()) {
+    if(ImGui::IsMouseDragging(ImGuiMouseButton_Left)){u.work_camera.yaw-=io.MouseDelta.x*.006f;u.work_camera.pitch=std::clamp(u.work_camera.pitch+io.MouseDelta.y*.006f,.08f,1.5f);}
+    if(ImGui::IsMouseDragging(ImGuiMouseButton_Right)){u.work_camera.target.x+=io.MouseDelta.y*u.work_camera.distance*.002;u.work_camera.target.y+=io.MouseDelta.x*u.work_camera.distance*.002;}
+    u.work_camera.distance=std::clamp(u.work_camera.distance*std::pow(.9f,io.MouseWheel),.3f,2000.f);
+  }
+  Muted("Metric geometry / occupancy shown as voxel centers.");ImGui::EndChild();
+  ImGui::TableNextColumn();ImGui::BeginChild("WorkbenchReport",{0,0},true);
+  Text("IMAGE / GRID / RESULT");
+  if(u.work_image.handle){const float width=ImGui::GetContentRegionAvail().x;
+    ImGui::Image(ImTextureID(u.work_image.handle),{width,width*u.work_image.height/u.work_image.width});}
+  if(workspace.contains("report"))ImGui::TextWrapped("%s",workspace.at("report").dump(2).c_str());
+  else Muted("Choose a scene, RGB-D dataset or generated grid example.");
   ImGui::EndChild();ImGui::EndTable();
 }
 void Research(Ui&u,const std::vector<Json>&catalog) {
@@ -671,25 +785,32 @@ int main(int argc,char**argv) {
 #ifndef _WIN32
     std::signal(SIGPIPE,SIG_IGN);
 #endif
-    std::string input,scenario="drive",auto_vo,screenshot,initial_view="rgb",initial_model="annotation",dataset_cache_arg,download_dataset;
-    int quit_after=0,start_frame=0,run_frames=100,preview_width=960,download_limit_mb=0;
-    bool odometry=false,library=false,dataset_library=false,model_library=false,surround=false,explicit_demo=false;
+    std::string input,scenario="drive",auto_vo,screenshot,initial_view="rgb",initial_model="annotation",dataset_cache_arg,download_dataset,scene_input,rgbd_input,tracker_method="off";
+    int quit_after=0,start_frame=0,run_frames=100,preview_width=960,download_limit_mb=0,map_frames=4,localize_index=-1;
+    bool odometry=false,library=false,dataset_library=false,model_library=false,surround=false,explicit_demo=false,workbench=false,nav_demo=false;
     for(int i=1;i<argc;++i) {
       std::string a=argv[i];auto value=[&]{if(i+1>=argc)throw std::runtime_error("Missing argument after "+a);return std::string(argv[++i]);};
-      if(a=="--help"){std::cout<<"vision_studio [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view surround|odometry|segmentation|detection|rgb|library|datasets|models] [--preview-width 320..1920] [--model MODEL_ID|avm_feather|avm_feather_gain|avm_hard|avm_coverage|avm_undistorted] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1..250] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
+      if(a=="--help"){std::cout<<"vision_studio [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view workbench|surround|odometry|motion|quality|stereo|segmentation|detection|rgb|library|datasets|models] [--preview-width 320..1920] [--model MODEL_ID] [--tracker2d off|iou|kalman_iou] [--scene PATH] [--map-rgbd PATH --map-frames N --localize-frame N] [--nav-demo] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1..250] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
       if(a=="--input")input=value();else if(a=="--scenario")scenario=value();else if(a=="--frame")start_frame=std::stoi(value());
       else if(a=="--auto-vo")auto_vo=value();else if(a=="--frames")run_frames=std::max(2,std::stoi(value()));
-      else if(a=="--view"){auto v=value();odometry=v=="odometry";library=v=="library";dataset_library=v=="datasets";model_library=v=="models";surround=v=="surround";initial_view=surround?"surround":v=="segmentation"?"segmentation":v=="detection"?"detection":"rgb";}
+      else if(a=="--view"){auto v=value();odometry=v=="odometry";library=v=="library";dataset_library=v=="datasets";model_library=v=="models";surround=v=="surround";workbench=v=="workbench";initial_view=surround?"surround":v=="segmentation"||v=="detection"||v=="motion"||v=="quality"||v=="stereo"?v:"rgb";}
       else if(a=="--preview-width")preview_width=std::clamp(std::stoi(value()),320,1920);
       else if(a=="--segmentation-model"||a=="--model")initial_model=value();
       else if(a=="--download-dataset")download_dataset=value();
       else if(a=="--dataset-cache")dataset_cache_arg=value();
       else if(a=="--download-max-mb")download_limit_mb=std::clamp(std::stoi(value()),1,250);
+      else if(a=="--scene")scene_input=value();else if(a=="--map-rgbd")rgbd_input=value();
+      else if(a=="--map-frames")map_frames=std::clamp(std::stoi(value()),2,500);
+      else if(a=="--localize-frame")localize_index=std::max(0,std::stoi(value()));
+      else if(a=="--nav-demo")nav_demo=true;else if(a=="--tracker2d")tracker_method=value();
       else if(a=="--screenshot")screenshot=value();else if(a=="--quit-after")quit_after=std::stoi(value());
       else if(a=="--demo")explicit_demo=true;
       else throw std::runtime_error("Unknown argument: "+a);
     }
-    const std::vector<std::string> model_ids={"annotation","pphumanseg","deeplabv3_mobilenet","segformer_b0_cityscapes","twinlitenet","nanodet","yolox_s","avm_feather","avm_feather_gain","avm_hard","avm_coverage","avm_undistorted"};
+    workbench=workbench||nav_demo||!scene_input.empty()||!rgbd_input.empty();
+    if(workbench&&input.empty())explicit_demo=true;
+    if(tracker_method!="off"&&tracker_method!="iou"&&tracker_method!="kalman_iou")throw std::runtime_error("Unknown 2D tracker");
+    const std::vector<std::string> model_ids={"annotation","pphumanseg","deeplabv3_mobilenet","segformer_b0_cityscapes","twinlitenet","nanodet","yolox_s","avm_feather","avm_feather_gain","avm_hard","avm_coverage","avm_undistorted","flow_dis","flow_farneback","quality_metrics","stereo_sgbm"};
     if(std::find(model_ids.begin(),model_ids.end(),initial_model)==model_ids.end())throw std::runtime_error("Unknown model: "+initial_model);
     const bool avm_model=initial_model.rfind("avm_",0)==0;
     if(avm_model&&!surround)throw std::runtime_error("AVM algorithms need --view surround");
@@ -724,7 +845,8 @@ int main(int argc,char**argv) {
     Backend backend(root);backend.Open(input,scenario);DatasetDownload downloader(root);
     glfwSetWindowUserPointer(window,&backend);
     glfwSetDropCallback(window,[](GLFWwindow*w,int count,const char**paths){if(count>0)static_cast<Backend*>(glfwGetWindowUserPointer(w))->Open(paths[0]);});
-    auto catalog=Catalog(root);auto datasets=Datasets(root);Ui u;u.page=surround?6:model_library?5:dataset_library?4:library?2:odometry?1:0;u.preview_width=preview_width;
+    auto catalog=Catalog(root);auto datasets=Datasets(root);Ui u;u.page=workbench?7:surround?6:model_library?5:dataset_library?4:library?2:odometry?1:0;u.preview_width=preview_width;
+    std::snprintf(u.work_path,sizeof(u.work_path),"%s",(!rgbd_input.empty()?rgbd_input:!scene_input.empty()?scene_input:(settings.dataset_cache/"redwood_rgbd").u8string()).c_str());
     std::snprintf(u.dataset_folder,sizeof(u.dataset_folder),"%s",settings.dataset_cache.u8string().c_str());
     u.download_budget_mb=int(settings.download_max_bytes/1'000'000);u.settings_error=settings.warning;
     for(std::size_t i=0;i<datasets.size();++i)if(datasets[i].value("default_dataset",false))u.dataset_selection=int(i);
@@ -734,14 +856,17 @@ int main(int argc,char**argv) {
       u.dataset_selection=int(entry-datasets.begin());u.page=4;settings.open_after_download=true;
       if(!downloader.Start(download_dataset,settings.dataset_cache,settings.download_max_bytes))throw std::runtime_error("Could not start dataset download");
     }
-    u.view=surround?3:initial_view=="segmentation"?1:initial_view=="detection"?2:0;
+    u.view=surround?3:initial_view=="segmentation"?1:initial_view=="detection"?2:initial_view=="motion"?4:initial_view=="quality"?5:initial_view=="stereo"?6:0;
+    u.flow_method=initial_model=="flow_dis";u.tracker_2d=tracker_method=="kalman_iou"?2:tracker_method=="iou"?1:0;
+    u.mapping_frames=map_frames;if(localize_index>=0)u.localization_frame=localize_index;
     u.avm_mode=initial_model=="avm_feather_gain"?1:initial_model=="avm_hard"?2:initial_model=="avm_coverage"?3:initial_model=="avm_undistorted"?4:0;
     u.model=initial_model=="pphumanseg"?1:initial_model=="deeplabv3_mobilenet"?2:initial_model=="segformer_b0_cityscapes"?3:initial_model=="twinlitenet"?4:0;
     u.detector=initial_model=="yolox_s";u.limit=run_frames;
     if(model_library)u.wanted_model=initial_model;
     u.scenario=scenario=="lead_departure"?1:scenario=="rear_approach"?2:0;
     if(u.scenario==2)u.perception_camera.target={-8,0,0};
-    bool frame_requested=false,vo_requested=false;int ready_frames=0;const double opened_at=glfwGetTime();
+    bool frame_requested=false,vo_requested=false,work_requested=false;int ready_frames=0;const double opened_at=glfwGetTime();
+    const int expected_workspace=!rgbd_input.empty()?1+(localize_index>=0):nav_demo?2:workbench?1:0;
     while(!glfwWindowShouldClose(window)) {
       glfwPollEvents();auto state=backend.Get();const auto&s=*state;const auto download=downloader.Get();
       if(u.download_revision!=download.revision) {
@@ -771,17 +896,31 @@ int main(int argc,char**argv) {
       if(u.page==5&&!u.models_requested){backend.Models();u.models_requested=true;}
       if(!s.busy&&!s.source.empty()&&(download_dataset.empty()||(download.complete&&Field(s.source,"input_path")==download.result_path.u8string()))) {
         if(!frame_requested&&start_frame>0){u.Request(backend,s,std::clamp(start_frame,0,s.source.value("count",1)-1));frame_requested=true;u.needs_frame=false;}
-        else if(!vo_requested&&!auto_vo.empty()&&!u.pending_ticket){backend.Run(auto_vo,run_frames,u.View(),u.Model(),u.overlays,u.preview_width);vo_requested=true;u.needs_frame=false;}
+        else if(!vo_requested&&!auto_vo.empty()&&!u.pending_ticket){backend.Run(auto_vo,run_frames,u.View(),u.Model(),u.overlays,u.preview_width,tracker_method);vo_requested=true;u.needs_frame=false;}
         else if(u.needs_frame&&!u.pending_ticket){u.Frame(backend,s);u.needs_frame=false;}
+        else if(workbench&&!work_requested&&!u.pending_ticket) {
+          work_requested=true;
+          if(!rgbd_input.empty()) {
+            backend.Workbench({{"action","mapping_run"},{"path",rgbd_input},{"max_frames",map_frames}});
+            if(localize_index>=0)backend.Workbench({{"action","localize"},{"index",localize_index}});
+          } else if(nav_demo) {
+            backend.Workbench({{"action","grid_demo"}});
+            backend.Workbench({{"action","plan"},{"start",{1,0}},{"goal",{8,-2}},{"inflation_m",.2}});
+          } else backend.Workbench(scene_input.empty()?Json{{"action","scene_demo"}}:Json{{"action","scene_open"},{"path",scene_input}});
+        }
       }
       ImGui_ImplOpenGL3_NewFrame();ImGui_ImplGlfw_NewFrame();ImGui::NewFrame();
       if(s.pixels&&u.uploaded!=s.image_revision){u.image=renderer->UploadImage(*s.pixels,s.frame.value("width",0),s.frame.value("height",0));u.uploaded=s.image_revision;}
       if(!s.pixels){u.image={};u.uploaded=~std::uint64_t(0);}
+      if(u.work_uploaded!=s.workspace_revision) {
+        u.work_image=s.workspace_pixels?renderer->UploadImage(*s.workspace_pixels,s.workspace_width,s.workspace_height,1):Texture{};
+        u.work_uploaded=s.workspace_revision;
+      }
       ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
       ImGui::Begin("Vision Studio shell",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
       Text("VISION STUDIO");ImGui::SameLine(180);Muted("Camera perception  /  3D inspection  /  ADAS experiments");
-      const char*pages[]={"Perception","Odometry / SLAM","Algorithm library","Experiments","Datasets","Models","Surround view"};
-      for(int i=0;i<7;++i){if(i)ImGui::SameLine();const bool selected=u.page==i;
+      const char*pages[]={"Perception","Odometry / SLAM","Algorithm library","Experiments","Datasets","Models","Surround view","Scene / maps"};
+      for(int i=0;i<8;++i){if(i)ImGui::SameLine();const bool selected=u.page==i;
         if(selected)ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});
         if(ImGui::Button(pages[i]))u.page=i;if(selected)ImGui::PopStyleColor();}
       ImGui::Separator();
@@ -792,6 +931,7 @@ int main(int argc,char**argv) {
       else if(u.page==4)DatasetLibrary(u,backend,s,settings,downloader,download,datasets);
       else if(u.page==5)Models(u,backend,s);
       else if(u.page==6)SurroundPanel(u,backend,s,datasets);
+      else if(u.page==7)WorkbenchPanel(u,backend,s,*renderer);
       else if(ImGui::BeginTable("Workspace",3,ImGuiTableFlags_Resizable)) {
         ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthFixed,280);
         ImGui::TableSetupColumn("Camera",ImGuiTableColumnFlags_WidthStretch,1);
@@ -805,6 +945,8 @@ int main(int argc,char**argv) {
         ImGui::EndChild();ImGui::EndTable();
       }
       ImGui::EndChild();
+      if(u.page==7){u.playing=false;Muted("Scene / map results use the workbench input and its step / query controls.");}
+      else {
       ImGui::BeginDisabled(s.busy||s.source.empty());
       ImGui::BeginDisabled(s.source.value("independent_images",false));
       if(ImGui::Button(u.playing?"Pause":"Play")){u.playing=!u.playing;u.last_advance=glfwGetTime();}
@@ -821,6 +963,7 @@ int main(int argc,char**argv) {
         if(s.index+1<s.source.value("count",0))u.Request(backend,s,s.index+1);else u.playing=false;
         u.last_advance=glfwGetTime();
       }
+      }
       if(!s.error.empty())ImGui::TextColored({1,.48f,.43f,1},"%s",s.error.c_str());
       else Muted(s.status);
       ImGui::SameLine();Muted("| OpenGL / "+std::string(renderer->Device()));
@@ -832,7 +975,7 @@ int main(int argc,char**argv) {
       const bool requested_run_ready=auto_vo.empty()||(vo_requested&&!s.runs->empty()&&s.runs->back().complete);
       const bool requested_download_ready=download_dataset.empty()||(download.complete&&!download.active&&
         Field(s.source,"input_path")==download.result_path.u8string());
-      if(s.pixels&&!s.busy&&!u.pending_ticket&&!u.needs_frame&&s.error.empty()&&requested_frame_ready&&requested_run_ready&&requested_download_ready&&(!model_library||!s.models.empty()))++ready_frames;else ready_frames=0;
+      if(s.pixels&&!s.busy&&!u.pending_ticket&&!u.needs_frame&&s.error.empty()&&requested_frame_ready&&requested_run_ready&&requested_download_ready&&s.workspace_revision>=std::uint64_t(expected_workspace)&&(!model_library||!s.models.empty()))++ready_frames;else ready_frames=0;
       if(quit_after>0&&ready_frames>=quit_after) {
         if(!screenshot.empty())renderer->Screenshot(screenshot,w,h);
         glfwSetWindowShouldClose(window,GL_TRUE);
