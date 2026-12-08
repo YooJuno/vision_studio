@@ -12,6 +12,10 @@
 
 위 화면은 macOS에서 실행한 개발 빌드다. 영상·박스는 생성한 합성 정답이며, 학습 기반 3D 검출이나 SLAM 지도 복원 결과가 아니다.
 
+## 데이터셋에서 시작
+
+앱을 시작할 때 마지막 녹화가 디스크에 남아 있으면 다시 엽니다. 화면 하단 **Dataset**으로 데이터셋 창을 엽니다. 열린 녹화가 없으면 버튼에 **Open dataset**이 표시됩니다. **My recordings**에서 최근에 열었던 녹화를 선택하고, **Examples**에서 예제를 검색합니다. 직접 준비한 데이터는 **Import → Open file** 또는 **Import → Open folder**로 엽니다.
+
 ## 실행 화면과 설명
 
 [화면별 설명과 재현 방법](docs/screenshots.md)에 AVM·3D 지도·스테레오·경로 계획 화면을 모았다. 각 화면의 입력 데이터, 모델·알고리즘, 색과 박스의 의미, 실행 명령, 실제 예측·정답·합성 결과의 구분을 확인할 수 있다. [현재 기술 구성](docs/technology.md)과 [시각 지도 기반 위치 추정·Nav2 연결](docs/visual-navigation.md)도 함께 제공한다.
@@ -66,13 +70,17 @@
 
 ORB/KLT 단안 VO는 상대 이동의 **arbitrary scale** 기준선이다. 별도의 RGB-D 기준선은 측정 깊이로 미터 단위 이동·점군을 만들고, ORB landmark에 대한 PnP 위치 추정을 제공한다. 두 경로 모두 loop closure·global bundle optimization을 갖춘 완성된 SLAM은 아니다. ROS2·Nav2 runtime과 실제 로봇 제어는 아직 연결하지 않았다.
 
-## 3D 지도와 위치 추정 실행
+## 녹화에서 3D 지도 만들기
 
-**Datasets**에서 `redwood_rgbd` 또는 `kitti_stereo_0005_16`을 받고, **Scene / maps**에서 RGB-D 지도를 생성·저장한다. 기본 네 프레임으로 만든 지도에 제외해 둔 frame4를 질의할 수 있다. 이 실제 예제의 PnP 내부 일치 결과는207 inliers·재투영 RMSE 약1.407px였으며 GT 위치 오차를 측정한 수치는 아니다.
+**Mapping**에서 **3D Map**, **Camera Trajectory**, **Results**를 선택합니다. 카메라 뷰어에서 매핑 가능한 입력을 보고 있다면 하단 **Map recording**으로 같은 녹화의 **3D Map**을 엽니다. 매핑에 사용할 녹화가 없으면 **Try indoor mapping**으로 Redwood, **Try driving mapping**으로 KITTI 스테레오 예제를 열어 바로 지도를 만들 수 있습니다. 다른 입력은 **Choose dataset**에서 고릅니다.
+
+정합 RGB-D나 보정 스테레오 녹화에서 **Build 3D map**을 누릅니다. 기본으로 전체 프레임을 사용하고, 한 번에 최대 10,000프레임을 처리합니다. **Frame range**에서 **First / Last**를 지정하거나 **Use all**로 전체 범위를 다시 선택할 수 있습니다. 처리 결과의 점군과 궤적은 **Save map and trajectory**로 저장합니다.
+
+RGB-D 예제는 Redwood 5쌍, Fountain 키프레임 33쌍, 약 87초 동안 촬영한 실내 녹화 **TUM Freiburg 3 Long Office**의 정합 RGB-D 2,488쌍을 제공합니다. TUM 예제를 처음 열 때는 약 1.5 GB를 받습니다. 보정 스테레오 예제는 KITTI 0005의 16쌍·120쌍과 0009의 80쌍, 약 64.33초 길이의 0027 흑백 스테레오 620쌍을 제공합니다. Redwood의 처음 네 프레임으로 지도를 만들었다면 **Test relocalization**에서 제외한 4번 프레임을 질의할 수 있습니다.
 
 ```sh
 ./build/vision_studio --download-dataset redwood_rgbd --download-max-mb 5
-./build/vision_studio --map-rgbd .cache/examples/redwood_rgbd --map-frames 4 --localize-frame 4
+./build/vision_studio --map-recording .cache/examples/redwood_rgbd --map-start 0 --map-frames 4 --localize-frame 4
 ./build/vision_studio --nav-demo
 ./build/vision_studio --download-dataset kitti_stereo_0005_16 --download-max-mb 60
 ./build/vision_studio --input .cache/examples/kitti_stereo_0005_16 --view stereo
@@ -80,9 +88,15 @@ ORB/KLT 단안 VO는 상대 이동의 **arbitrary scale** 기준선이다. 별�
 
 Redwood 예제의 촬영 시각과 중력 방향은 확인되지 않았다. 명시적 합성 순서만 사용하고 이 샘플의 Nav2 grid는 생성하지 않는다. `--nav-demo`는 별도로 생성한 metric ray·바닥 fixture에서 격자와 경로를 보여 준다. [화면과 입력 안내](docs/workbench.md)에서 결과 가져오기, 스테레오·RGB-D 조건, 미검토 교사 후보 형식을 확인한다.
 
+## 카메라 데이터에서 Perception 실행
+
+**Camera Viewer → Perception**에서 하단 **Dataset**으로 입력을 엽니다. 왼쪽 **Camera tools**에 현재 입력에서 실행 가능한 기능과 추가로 필요한 입력 또는 모델이 표시됩니다. 기능을 선택하면 현재 프레임에 적용하고, 오른쪽 영상과 결과 요약을 갱신합니다. 모델 가중치가 필요하면 **Install and run**을 누릅니다. 연속 영상은 하단 **Play**, **Prev**, **Next**로 확인합니다.
+
+스테레오 깊이는 보정된 좌우 영상이 필요합니다. **Stereo depth → Choose stereo dataset**에서 호환되는 예제를 고르면 깊이 영상이 열립니다.
+
 ## 서라운드뷰 / AVM
 
-**Surround view → Choose AVM example in Datasets**에서 실제 앞·뒤·좌·우 어안 이미지와 원본 보정값을 받는다. 약 5.46MB의 공개 예제를 검증한 뒤 네 입력과 바닥 조감 영상을 함께 표시한다. hard seams, feather blend, 노출 gain 보정, coverage·왜곡 제거 보기를 전환할 수 있다.
+**Camera Viewer → Surround View → Try surround example**에서 실제 앞·뒤·좌·우 어안 이미지와 원본 보정값을 열고 합성합니다. 처음 실행하면 약 5.46 MB를 다운로드합니다. 하단 **Dataset**에서 다른 서라운드 입력을 엽니다. 상단에서 합성 방식을 바꾸거나 **Rebuild surround view**를 누르면 현재 그룹의 영상이 갱신됩니다. **Calibration**에서 카메라별 투영 영역과 내부 보정값을 확인합니다.
 
 ```sh
 ./build/vision_studio --download-dataset surround_avm_example \
@@ -169,7 +183,7 @@ Windows는 Visual Studio의 C++ 빌드 도구와 고정된 vcpkg baseline을 사
 
 자기 영상이나 이미지 폴더를 열 수 있다. KITTI 카메라 데이터에서는 이미지 폴더, 카메라 보정 파일, 대응하는 3D 라벨을 함께 사용한다. 데이터셋마다 이미지·라벨·보정 파일 구성이 다르므로 [입력과 좌표계](docs/data-contract.md)를 먼저 확인한다.
 
-**Datasets → Download dataset**에서 4카메라 AVM 예제, KITTI 연속 120프레임, CamVid 분할 예제, TUM RGB 일부를 직접 받는다. 저장 위치와 작업별 한도(기본 160MB)를 설정하고, 진행률·취소·재개·검증 후 자동 열기를 사용한다. 로컬 폴더를 가져오거나 최근 입력을 다시 열 수 있으며 마지막 성공한 데이터셋을 다음 실행에 복원한다. 원본은 기본 `.cache/examples` 또는 선택한 저장 폴더에 두며 저장소에 넣지 않는다.
+화면 하단 **Dataset → Examples**에서 4카메라 AVM, KITTI, CamVid, TUM 등의 예제를 찾아 **Open example** 또는 **Download and open**으로 엽니다. 저장 위치와 작업별 한도(기본 160 MB)를 설정할 수 있으며 다운로드 진행률이 표시됩니다. 중단한 다운로드를 다시 시작하면 검증된 파일을 재사용합니다. 원본은 기본 `.cache/examples` 또는 선택한 저장 폴더에 두며 저장소에 넣지 않는다.
 
 ~~~sh
 python3 python/fetch_examples.py --list

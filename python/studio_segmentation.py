@@ -86,7 +86,8 @@ class PersonSegmentation:
     def __init__(self,path=MODEL_PATH):
         if not valid_weights(path):
             raise ValueError("Optional PPHumanSeg weights are not installed or fail checksum verification")
-        self.net=cv2.dnn.readNet(str(path))
+        # OpenCV's filename overload cannot read some Windows Unicode paths.
+        self.net=cv2.dnn.readNetFromONNX(np.frombuffer(Path(path).read_bytes(),dtype=np.uint8))
         self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
         self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
 

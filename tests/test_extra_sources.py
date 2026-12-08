@@ -9,7 +9,15 @@ import cv2
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"python"))
-from studio_extra_sources import StereoSource
+from studio_core import read_image
+from studio_extra_sources import StereoMappingSource, StereoSource
+
+
+def write_png(path, image):
+    ok, encoded = cv2.imencode(".png", image)
+    if not ok:
+        raise RuntimeError("Could not encode stereo test image")
+    path.write_bytes(encoded.tobytes())
 
 
 def fixture(root):
@@ -24,7 +32,7 @@ def fixture(root):
             "frame_id":label+"_rectified_optical"}
         for index in range(2):
             image=np.random.default_rng(index+12).integers(0,256,(height,width,3),np.uint8)
-            cv2.imwrite(str(root/label/f"{index}.png"),image)
+            write_png(root/label/f"{index}.png",image)
     for index,stamp in enumerate(stamps):
         frames.append({"left":f"left/{index}.png","right":f"right/{index}.png",
                        "left_timestamp_ns":stamp,"right_timestamp_ns":stamp+1000})
@@ -95,6 +103,45 @@ class StereoSourceTests(unittest.TestCase):
             before=source.k.copy()
             with self.assertRaisesRegex(ValueError,"both cameras"):source.set_calibration("one-camera.json")
             np.testing.assert_array_equal(source.k,before)
+
+    def test_mapping_depth_preserves_metric_geometry_and_pair_timestamps(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)/"스테레오"
+            root.mkdir()
+            data, stamps = fixture(root)
+            data["extrinsics"]["T_right_left_m"] = [-.2, 0., 0.]
+            data["provenance"] = {"name": "테스트"}
+            (root/"stereo.json").write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")
+            shift = 8
+            for index in range(2):
+                left = read_image(root/"left"/f"{index}.png")
+                right = np.zeros_like(left)
+                right[:, :-shift] = left[:, shift:]
+                write_png(root/"right"/f"{index}.png", right)
+            source = StereoMappingSource(root)
+            image, depth, left_stamp, right_stamp = source.read(1)
+            self.assertEqual(image.shape, (96,160,3))
+            self.assertEqual(depth.dtype, np.dtype("float32"))
+            self.assertEqual((left_stamp,right_stamp), (stamps[1],stamps[1]+1000))
+            usable = depth[20:-20,40:-30]
+            self.assertGreater(np.count_nonzero(usable), .75*usable.size)
+            self.assertAlmostEqual(float(np.median(usable[usable>0])),
+                                   source.k[0,0]*.2/shift, delta=.04)
+            self.assertTrue(np.isfinite(depth).all())
+            self.assertTrue(source.info()["depth"]["derived"])
+            self.assertEqual(source.info()["provenance"]["name"],"테스트")
+            self.assertFalse(source.world["gravity_aligned"])
+            self.assertTrue(source.stereo.dataset_metadata()["stereo_mapping_supported"])
+
+    def test_nonconsecutive_stereo_is_not_a_mapping_input(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data, _ = fixture(root)
+            data["consecutive_frames"] = False
+            (root/"stereo.json").write_text(json.dumps(data))
+            self.assertFalse(StereoSource(root).dataset_metadata()["stereo_mapping_supported"])
+            with self.assertRaisesRegex(ValueError,"ordered pairs"):
+                StereoMappingSource(root)
 
     def test_mismatched_clocks_skew_and_missing_timestamps_are_rejected(self):
         mutations=[("shared clock_id",lambda data:data["timing"].update(shared_clock=False)),

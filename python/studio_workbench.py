@@ -20,21 +20,29 @@ class Workbench:
         self.review=None
         self.state={"kind":"empty","report":{},"primitives":{"boxes":[],"lines":[],"points":[]}}
 
-    def mapping_state(self):
-        result=self.session.view(include_grid=True)
-        self.mapping=result
-        self.grid=result.get("grid") if (result.get("grid") or {}).get("available",False) else None
+    def mapping_state(self, new_session=None):
+        session=self.session if new_session is None else new_session
+        result=session.view(include_grid=True)
+        grid=result.get("grid") if (result.get("grid") or {}).get("available",False) else None
+        preview_frame=result["poses"][-1]["frame"] if result["poses"] else session.first_frame
+        image=session.source.read(preview_frame)[0] if grid is None else None
         cloud=result["cloud"]
         points=[{"position":p,"color_rgb":c} for p,c in zip(cloud["points"][:20000],cloud["colors_rgb"][:20000])]
         poses=[pose for pose in result["poses"] if pose["pose_valid"]]
         lines=[{"start":a["position"],"end":b["position"],"color_rgb":[70,230,140]} for a,b in zip(poses,poses[1:])]
         report={key:value for key,value in result.items() if key not in {"cloud","landmarks","poses","grid"}}
         report.update(cloud_points=len(cloud["points"]),pose_count=len(poses),
+                      landmark_count=len(result["landmarks"]["points"]),preview_frame=preview_frame,
                       grid_status=result.get("grid"),last_pose=poses[-1] if poses else None)
         if isinstance(report["grid_status"],dict):report["grid_status"]={k:v for k,v in report["grid_status"].items() if k!="data"}
+        if new_session is not None:
+            self.session=new_session
+            self.route=None;self.review=None
+        self.mapping=result
+        self.grid=grid
         self.state={"kind":"rgbd_mapping","report":report,"primitives":{"frame_id":result["frame_id"],
             "units":"meters","boxes":[],"lines":lines,"points":points}}
-        return self.grid_image() if self.grid is not None else self.session.source.read(max(0,len(result["poses"])-1))[0]
+        return self.grid_image() if grid is not None else image
 
     def grid_image(self):
         from studio_mapping import grid_array
@@ -70,25 +78,39 @@ class Workbench:
             path=save_scene(directory/"scene.json",self.scene)
             self.state["report"]["export"]=str(path)
         elif action in {"mapping_open","mapping_run"}:
-            from studio_rgbd import RgbdMappingSession
-            options={"max_frames":min(500,max(2,int(r.get("max_frames",120))))}
-            self.session=RgbdMappingSession(r["path"],options)
-            self.route=None;self.review=None
+            from studio_rgbd import MAX_MAPPING_FRAMES, RgbdMappingSession
+            options={"first_frame":r.get("first_frame",0),
+                     "max_frames":min(MAX_MAPPING_FRAMES,max(1,int(r.get("max_frames",120))))}
+            session=RgbdMappingSession(r["path"],options)
             if action=="mapping_run":
-                for i in range(min(self.session.source.count,self.session.options["max_frames"])):self.session.step(i)
-            image=self.mapping_state()
-        elif action=="mapping_step":
-            if self.session is None or self.state["kind"]!="rgbd_mapping":raise ValueError("Open RGB-D data first")
-            self.route=None
-            self.session.step()
+                while session.next_frame is not None:
+                    session.step()
+            image=self.mapping_state(session)
+        elif action in {"mapping_step","mapping_advance","mapping_result"}:
+            if self.session is None or self.state["kind"]!="rgbd_mapping":raise ValueError("Open a mapping recording first")
+            if action=="mapping_advance":
+                frames=r.get("frames",1)
+                if type(frames) is not int or not 1<=frames<=32:
+                    raise ValueError("Mapping chunks need 1 to 32 frames")
+                self.route=None
+                self.mapping=None
+                for _ in range(frames):
+                    if self.session.next_frame is None:break
+                    self.session.step()
+                return {"processed_frames":len(self.session.poses),"next_frame":self.session.next_frame,"image_bytes":0},None
+            if action=="mapping_step":
+                self.route=None
+                self.session.step()
             image=self.mapping_state()
         elif action=="mapping_export":
             if self.session is None or self.state["kind"]!="rgbd_mapping":raise ValueError("Build a RGB-D map first")
+            if self.mapping is None:self.mapping_state()
             exports=self.session.export(self.export_dir(r,"mapping"),include_grid=self.grid is not None)
             image=self.mapping_state();self.state["report"]["exports"]=exports
         elif action=="localize":
             from studio_rgbd import localize_frame
-            if self.session is None or self.mapping is None or self.state["kind"]!="rgbd_mapping":raise ValueError("Build a visual landmark map first")
+            if self.session is None or self.state["kind"]!="rgbd_mapping":raise ValueError("Build a visual landmark map first")
+            if self.mapping is None:self.mapping_state()
             index=int(r.get("index",0))
             rgb=self.session.source.read(index)[0]
             saved_map=r.get("map_path") or self.mapping

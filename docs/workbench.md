@@ -1,20 +1,28 @@
-# Scene / maps와 영상 도구
+# Mapping과 영상 도구
 
-빌드한 앱의 **Perception**에서 광류·품질·스테레오·2D 추적을 선택하고, **Scene / maps**에서 외부 3D 결과와 RGB-D 지도·격자·경로를 검토합니다. 원본 입력·정답·예측과 거리 단위를 화면 및 결과 metadata에 보존합니다.
+**Camera Viewer → Perception**에서 광류·품질·스테레오·2D 추적을 선택합니다. **Mapping**의 **3D Map**에서 열린 녹화로 지도를 만들고, **Camera Trajectory**에서 단안 카메라 궤적을 추정하며, **Results**에서 현재 지도와 카메라 궤적 결과를 확인합니다. **3D Map → Advanced tools**에서 외부 3D 결과와 격자·경로를 검토합니다.
 
-## RGB-D로 지도 만들기와 저장 지도에서 위치 찾기
+## 열린 녹화에서 3D 지도 만들기
 
-Datasets에서 `redwood_rgbd`를 내려받습니다. 실제 RGB와 registered depth 다섯 쌍, 원본 PrimeSense K를 사용하는 작은 예제입니다. **Scene / maps**의 경로에 데이터 폴더를 입력하고 `Build RGB-D map`을 누릅니다. `Map frames=4`는 frame0–3만 융합하므로 `Query frame=4`로 제외했던 RGB를 지도에 질의할 수 있습니다.
+1. **Mapping → 3D Map**에서 열린 녹화를 사용합니다. 매핑에 사용할 녹화가 없으면 **Try indoor mapping**으로 Redwood, **Try driving mapping**으로 KITTI 스테레오 예제를 열어 바로 지도를 만들 수 있습니다. 다른 예제는 **Choose dataset** 또는 **Change dataset**을 눌러 **Examples**에서 찾아 **Open example**이나 **Download and open**으로 엽니다. 로컬 녹화는 **Import → Open file**로 `rgbd.json`이나 `stereo.json`을 열거나 **Import → Open folder**로 해당 파일이 든 폴더를 엽니다.
+2. **Build 3D map**을 누르면 기본으로 전체 프레임을 처리합니다. **Frame range**에서 **First / Last**로 구간을 정하고, **Use all**로 전체 범위를 다시 선택할 수 있습니다. 한 번에 최대 10,000프레임을 처리합니다. **Start at current**는 뷰어에 표시된 프레임을 시작점으로 씁니다. **Stop mapping**을 누르면 완료된 프레임까지의 결과를 확인할 수 있습니다.
+3. 오른쪽에서 점군과 궤적을 보고, 왼쪽 **Map result**에서 유효 자세 수와 점 개수를 확인한 뒤 **Save map and trajectory**를 누릅니다. 500프레임을 넘는 구간의 점군은 복셀 크기를 늘려 경로 초반부터 끝까지 관측한 영역을 보존합니다.
+
+**Camera Viewer**에서 매핑 가능한 녹화를 열었다면 하단 **Map recording**으로 같은 입력의 **3D Map**을 엽니다. 하단 **Dataset**에서 **My recordings**와 **Examples**를 검색하거나 **Import**로 새 녹화를 가져올 수 있습니다.
+
+- **RGB-D**는 Redwood 5쌍과 Fountain 키프레임 33쌍 중에서 선택할 수 있습니다. Fountain은 분수 주변을 촬영한 키프레임 묶음입니다. Redwood의 처음 네 프레임으로 지도를 만들었다면 **Test relocalization**에서 제외한 4번 프레임을 질의할 수 있습니다.
+- **실내 RGB-D**를 1분 이상 매핑하려면 **TUM Freiburg 3 Long Office**를 선택합니다. TUM이 공개한 녹화의 원본 컬러·정합 깊이 2,488쌍을 사용합니다. 앱에서 짝지은 촬영 구간은 87.14초이며, 처음 열 때 약 1.5 GB를 받습니다. **Build 3D map**으로 전체 녹화를 처리할 수 있습니다. 지도 복원에서 RGB 특징점과 정합 깊이로 카메라 자세를 추정합니다. 이 녹화의 가속도계 파일에는 측정값이 없습니다.
+- **KITTI 스테레오**는 보정된 좌우 영상에서 계산한 미터 단위 깊이를 사용합니다. 짧게 확인하려면 0005의 16쌍 예제를, 연속 주행 구간을 보려면 0005의 120쌍이나 0009의 80쌍 예제를 고릅니다. 1분 이상 매핑하려면 2011-09-30 drive 0027의 연속 흑백 스테레오 620쌍을 고릅니다. 원본 0–619번 프레임의 촬영 구간은 약 64.33초입니다. 첫 다운로드 예상 전송량은 327 MB이며 앱은 이 다운로드에 340 MB 한도를 적용할 수 있습니다.
 
 ```sh
 python3 python/fetch_examples.py --dataset redwood_rgbd --max-bytes 5000000
-./build/vision_studio --map-rgbd .cache/examples/redwood_rgbd \
-  --map-frames 4 --localize-frame 4
+./build/vision_studio --map-recording .cache/examples/redwood_rgbd \
+  --map-start 0 --map-frames 4 --localize-frame 4
 ```
 
-왼쪽은 도구, 가운데는 실제 깊이와 추정 pose로 만든 colored cloud 및 이동 경로, 오른쪽은 입력 RGB와 검사 결과입니다. 네 프레임 map에서 실제 held-out frame4는207 PnP inliers·재투영 RMSE 약1.407px를 보였습니다. 이는 내부 매칭 일치도이며 GT 위치 정확도 평가가 아닙니다. 다섯 프레임 전체 실행도5/5 pose를 받아3,503개 bounded cloud point를 만들었습니다. 실행 조건·상한에 따라 point 수가 달라집니다.
+지도 영역에서 정합 깊이와 추정 자세로 만든 점군과 이동 경로를 확인하고 **Show frame preview**로 입력 영상을 봅니다. 네 프레임 map에서 실제 held-out frame4는207 PnP inliers·재투영 RMSE 약1.407px를 보였습니다. 이는 내부 매칭 일치도이며 GT 위치 정확도 평가가 아닙니다. 다섯 프레임 전체 실행도5/5 pose를 받아3,503개 bounded cloud point를 만들었습니다. 실행 조건·상한에 따라 point 수가 달라집니다.
 
-`Export PLY / TUM / landmark map`은 지정한 export 폴더에 새 하위 폴더를 만듭니다. `cloud.ply`는 점군, `trajectory.tum`은 정확한 ns 시각의 pose, `landmarks.npz`와 `mapping.json`은 RGB 매칭용 landmark bundle입니다. `Saved map folder`에 이 폴더를 넣으면 디스크에서 다시 읽어 위치를 추정합니다. PLY·PGM은 visual descriptor DB를 대신하지 않습니다.
+`Save map and trajectory`는 지정한 export 폴더에 새 하위 폴더를 만듭니다. `cloud.ply`는 점군, `trajectory.tum`은 정확한 ns 시각의 pose, `landmarks.npz`와 `mapping.json`은 RGB 매칭용 landmark bundle입니다. `Saved map folder`에 이 폴더를 넣으면 디스크에서 다시 읽어 위치를 추정합니다. PLY·PGM은 visual descriptor DB를 대신하지 않습니다.
 
 이 기준선은 ORB+depth+PnP VO·지도 누적·global PnP 질의입니다. loop closure, global optimization, 자동 추적 복구, RTAB-Map DB 호환 구현은 포함하지 않습니다. depth/카메라 정합과 scale을 먼저 확인해야 합니다. [RGB-D manifest와 좌표·시각·위치 추정 규약](visual-navigation.md)을 참고합니다.
 
@@ -32,7 +40,7 @@ Redwood에는 원본 capture clock과 gravity alignment가 없습니다. 순서�
 
 밝은색은 free, 검정은 occupied, 회색은 unknown입니다. 초록 시작점에서 파랑 목표까지 빨간 경로가 장애물과 robot radius로 팽창한 영역을 피합니다. unknown도 기본적으로 차단합니다. `Start/Goal [m]`, `Robot radius [m]`를 바꿔 다시 계획할 수 있습니다.
 
-`Export Nav2 PGM / YAML`은 trinary map을 저장합니다. `Open ROS map YAML`은 그 map을 다시 불러옵니다. 현재 import는 zero-yaw origin과 trinary mode를 지원하며 raw/scale mode는 거부합니다. 저장 시 아래부터 +Y로 증가하는 grid와 이미지 행 방향을 변환합니다. 실제 RGB-D에서 grid를 만들려면 metric scale과 명시적 중력 정렬·floor 높이가 필요합니다. 실제 Nav2·controller·robot command는 실행하지 않습니다.
+`Export Nav2 map`은 trinary map을 저장합니다. `Open ROS map YAML`은 그 map을 다시 불러옵니다. 현재 import는 zero-yaw origin과 trinary mode를 지원하며 raw/scale mode는 거부합니다. 저장 시 아래부터 +Y로 증가하는 grid와 이미지 행 방향을 변환합니다. 실제 RGB-D에서 grid를 만들려면 metric scale과 명시적 중력 정렬·floor 높이가 필요합니다. 실제 Nav2·controller·robot command는 실행하지 않습니다.
 
 ## 3D 객체·벡터 지도·semantic occupancy 결과
 

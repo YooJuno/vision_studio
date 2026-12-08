@@ -42,6 +42,25 @@ class MappingTests(unittest.TestCase):
             self.assertIn("1 0 0 1 2 3", text)
             with self.assertRaises(FileExistsError): write_ply(path, cloud.view())
 
+    def test_adaptive_cloud_keeps_separated_snapshots_within_point_budget(self):
+        cloud = VoxelCloud(.1, 6, preserve_coverage=True)
+        for position, color in ((-10., [255, 0, 0]), (0., [0, 255, 0]), (20., [0, 0, 255])):
+            cloud.add([[position + offset, 0, 0] for offset in np.arange(8) * .1], [color] * 8)
+            self.assertLessEqual(len(cloud.cells), 6)
+        view = cloud.view()
+        self.assertGreater(view["voxel_size_m"], .1)
+        self.assertEqual(view["dropped_voxels"], 0)
+        self.assertIn("coverage", view["retention"])
+        for position, channel in ((-10., 0), (0., 1), (20., 2)):
+            self.assertTrue(any(abs(point[0] - position) < 1 and color[channel] == 255
+                                for point, color in zip(view["points"], view["colors_rgb"])))
+
+        single_voxel = VoxelCloud(.1, 1, preserve_coverage=True)
+        single_voxel.add([[-100., 0, 0], [-100., 0, 0], [100., 0, 0]], [[255, 0, 0]] * 2 + [[0, 0, 255]])
+        view = single_voxel.view()
+        np.testing.assert_allclose(view["points"], [[-100. / 3, 0, 0]])
+        self.assertEqual(view["colors_rgb"], [[170, 0, 85]])
+
     def test_rays_preserve_occlusion_and_ignore_overhead(self):
         origin = [.5, .5, 1.]
         # A floor return behind a wall must not erase the wall or reveal its shadow.

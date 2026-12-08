@@ -1,11 +1,16 @@
 # 실제 샘플과 데이터셋 카탈로그
 
-기본 주행 샘플은 **KITTI Raw camera02 연속 120프레임**입니다. 약12.292초의 실제 도로 영상으로 VO 실험을 실행할 수 있습니다. CamVid3쌍·TUM RGB12장·실제4카메라 AVM에 더해 **KITTI stereo16쌍**과 **Redwood registered RGB-D5쌍**을 앱에서 받을 수 있습니다. 원본 이미지·정답·다운로드 조각은 기본 `.cache/examples/` 또는 선택한 저장 폴더에 둡니다. 저장소에는 재현 도구·출처 및 [별도 조건을 명시한 선별 GIF](demos/README.md)를 포함합니다. 새 복제의 원본 데이터 캐시는 비어 있습니다.
+기본 주행 샘플은 **KITTI Raw camera02 연속 120프레임**입니다. 약12.292초의 실제 도로 영상으로 VO 실험을 실행할 수 있습니다. CamVid, TUM RGB, 4카메라 AVM과 매핑용 스테레오·RGB-D 예제를 앱에서 받을 수 있습니다. 원본 이미지·정답·다운로드 조각은 기본 `.cache/examples/` 또는 선택한 저장 폴더에 둡니다. 저장소에는 재현 도구·출처 및 [별도 조건을 명시한 선별 GIF](demos/README.md)를 포함합니다. 새 복제의 원본 데이터 캐시는 비어 있습니다.
 
 | 데이터 | 로컬 샘플 경로 | 실제 포함 내용 | 사용할 때의 조건 |
 |---|---|---|---|
 | KITTI stereo16쌍 | `.cache/examples/kitti_stereo_0005_16` | 1242×375 camera02/03 각16장, 양쪽 원본 시각, 원본 보정과 full relative translation | 추가 stereo rectification 후 optical-Z metric depth. 최대 관측 skew0.643ms, 허용5ms. pose/GT·LiDAR·IMU 없음 |
+| KITTI 0005 / 스테레오 120쌍 | `.cache/examples/kitti_stereo_0005_120` | camera02/03 연속 120쌍, 약 12.29초, 양쪽 원본 시각 및 보정 | 첫 다운로드 약 210 MB. 기존 0005 왼쪽 이미지와 스테레오 파일은 원본 CRC를 확인해 재사용 |
+| KITTI 0009 / 스테레오 80쌍 | `.cache/examples/kitti_stereo_0009_80` | 별도 주행의 camera02/03 연속 80쌍, 약 8.17초, 양쪽 원본 시각 및 보정 | 첫 다운로드 약 135 MB |
+| KITTI Raw 2011-09-30 drive 0027 / 흑백 스테레오 620쌍 | `.cache/examples/kitti_stereo_0027_620` | camera00/01 연속 620쌍, 원본 프레임 0–619, 촬영 구간 64.3274초, 양쪽 원본 시각과 보정 | 첫 다운로드 예상량 약 327 MB, 이 다운로드의 앱 한도 340 MB |
 | Redwood RGB-D5쌍 | `.cache/examples/redwood_rgbd` | 공식 Open3D 예제 RGB·registered uint16 depth, 원본 K,1000 units/m, 별도 reference logs | 촬영 clock·gravity 미확인. synthetic 순서 metadata, 속도 측정·자동 Nav2 grid 생성 제외. raw는 ignored cache |
+| Open3D Fountain RGB-D 33쌍 | `.cache/examples/fountain_rgbd` | 분수 주변을 약 143.5초 동안 촬영한 VGA 색상·깊이 키프레임 33쌍 | 약 21 MB. 키프레임 간 간격이 일정하지 않으며 원본 참조 자세는 복원에 사용하지 않음 |
+| TUM Freiburg 3 Long Office | `.cache/examples/tum_fr3_long_office` | 실내 RGB-D 원본, 640×480 컬러·정합 깊이 영상, 원본 촬영 시각으로 짝지은 2,488쌍, 87.14초 | 공식 TGZ 1,483,556,251바이트, 약 1.5 GB. 앱에서 일회 다운로드 한도 적용 가능 |
 | 4카메라 AVM | `.cache/examples/surround_avm_example` | 실제 960×640 어안 이미지 4장, 원본 K·D·투영값, MIT notice | 약 5.46MB. 시각 없는 한 묶음, 바닥 평면 합성·픽셀 단위, metric 3D·실시간 주행 검증 제외 |
 | KITTI Raw 0005 / 연속 120 | `.cache/examples/kitti_raw_0005_120` | 1242×375 원본 camera02 PNG 120장, 원본 전체 시각, 정수 ns sidecar, 일별 보정값 | 약 12.291919872초, 연속 프레임. 단안 VO는 arbitrary scale이며 이 부분집합에 정답 궤적은 없음 |
 | CamVid | `.cache/examples/camvid_samples` | 960×720 도로 이미지 3장, 원본 색상 GT, 32개 클래스 ID 마스크·색상표 | 서로 다른 시퀀스의 독립 스틸. 시간·카메라 보정값 없음, VO 비활성화 |
@@ -13,7 +18,7 @@
 | KITTI Object | `.cache/examples/kitti_object_single` | 기존 `000013` 영상, 차량 3D GT, 이미지별 원본 P2 등 | 독립 Object 샘플, VO·시간 기반 추적 제외 |
 | KITTI Raw 0005 | `.cache/examples/kitti_raw_0005` | 기존 연속 camera02 8프레임, 원본 일별 보정값·시각 | 약 0.723초의 짧은 디버깅 구간. 이 부분집합에는 LiDAR·IMU·객체 GT 없음 |
 
-각 폴더의 `SOURCE.json`에는 정확한 공식 URL, 이미지 크기, 원본 파일 SHA256, 변환 방식, 누락된 센서와 시간 의미를 기록합니다. UI는 [기본 카탈로그](../config/datasets.json)와 [추가 카탈로그](../config/additional_datasets.json)를 합쳐 읽고 완료된 manifest와 그 목록의 파일이 있을 때만 열기를 허용합니다. 다운로드 폴더만 생성된 상태는 사용 가능으로 표시하지 않습니다. 외부에서 샘플을 받은 뒤에는 `Refresh local samples`를 누릅니다.
+각 폴더의 `SOURCE.json`에는 정확한 공식 URL, 이미지 크기, 원본 파일 SHA256, 변환 방식, 누락된 센서와 시간 의미를 기록합니다. 앱은 완료된 manifest와 그 목록의 파일이 있을 때 예제를 열 수 있다고 표시합니다. 외부에서 받은 샘플은 데이터셋 창의 **Import**로 가져옵니다. [기본 카탈로그](../config/datasets.json), [추가 카탈로그](../config/additional_datasets.json)
 
 ![실제 네이티브 앱의 데이터셋 선택 화면](images/dataset-library.png)
 
@@ -21,9 +26,11 @@
 
 ## 앱에서 받기와 재현
 
-Datasets 탭에서 4카메라 AVM 예제, 기본 KITTI 연속 주행 샘플 또는 CamVid/TUM을 선택하고 다운로드를 시작합니다. 작업별 최대 전송량을 확인할 수 있고, 진행 중에는 수신량·남은 예산·완료 파일 수를 표시합니다. 취소하면 완료된 원본 파일을 보존하며, 다음 다운로드에서 CRC 또는 고정 SHA256을 확인해 재사용합니다. 완료된 샘플을 열면 카메라·분할·VO 화면에 연결됩니다. 참조 항목에는 실행 가능한 다운로드가 없는 상태를 표시합니다.
+화면 하단 **Dataset**을 누릅니다. 열린 녹화가 없으면 **Open dataset**으로 표시됩니다. **My recordings**에서 최근에 열었던 녹화를 검색해 다시 열거나 **Examples**에서 KITTI, CamVid, TUM, 4카메라 AVM 등을 찾아 **Open example** 또는 **Download and open**을 누릅니다. 외부 참조 항목의 공식 출처는 **Reference datasets**를 켜서 확인할 수 있습니다.
 
-저장 위치·전송 한도·완료 후 자동 열기와 최근 로컬 데이터셋은 ignored `.cache/settings.json`에 저장합니다. 다운로드는 뷰어와 별도 프로세스에서 실행하므로 영상·3D 화면을 계속 사용할 수 있습니다. 자동 열기는 진행 중인 VO 작업이 끝난 뒤 수행합니다. `Open / register local dataset`이나 영상 드래그 앤 드롭으로 외부 데이터를 가져올 수도 있습니다. 마지막 성공한 실제 입력은 다음 앱 실행에서 복원하며 `--demo`는 명시적으로 합성 장면을 엽니다.
+작업별 다운로드 한도와 진행 중인 수신량·완료 파일 수를 확인할 수 있습니다. 취소하면 완료된 원본 파일을 보존하며 다음 다운로드에서 CRC 또는 고정 SHA256을 확인해 재사용합니다. 저장 위치·전송 한도·완료 후 자동 열기와 최근 로컬 데이터셋은 `.cache/settings.json`에 저장합니다.
+
+외부 데이터는 **Import → Open file**, **Import → Open folder**, 또는 영상 드래그 앤 드롭으로 엽니다. 마지막에 연 실제 녹화가 디스크에 남아 있으면 다음 앱 실행에서 다시 엽니다. `--demo`로 합성 장면을 열 수 있습니다.
 
 앱 자체의 다운로드·검증·열기를 같은 경로로 재현하려면 다음 명령을 사용합니다.
 
@@ -42,22 +49,33 @@ python3 python/fetch_examples.py --dataset kitti_raw_0005_120 --max-bytes 160000
 python3 python/fetch_examples.py --dataset camvid_samples
 python3 python/fetch_examples.py --dataset tum_fr1_xyz
 python3 python/fetch_examples.py --dataset kitti_stereo_0005_16 --max-bytes 60000000
+python3 python/fetch_examples.py --dataset kitti_stereo_0005_120 --max-bytes 220000000
+python3 python/fetch_examples.py --dataset kitti_stereo_0009_80 --max-bytes 160000000
+python3 python/fetch_examples.py --dataset kitti_stereo_0027_620 --max-bytes 340000000
 python3 python/fetch_examples.py --dataset redwood_rgbd --max-bytes 5000000
-# 실행 가능한 샘플 여섯 종류가 한 작업 예산을 공유
-python3 python/fetch_examples.py --dataset all --max-bytes 160000000
+python3 python/fetch_examples.py --dataset fountain_rgbd --max-bytes 22000000
+python3 python/fetch_examples.py --dataset tum_fr3_long_office --max-bytes 1500000000
 ```
 
-실행 가능한 다운로더는 위 여섯 종류입니다. KITTI Object1장·Raw8프레임은 별도 기존 캐시이며, EuRoC 및 다른 후보는 참조 항목입니다. 공식 공개 HTTPS 주소에서 선택한 파일만 받으며 개인정보나 토큰을 사용하지 않습니다.
+다운로드할 수 있는 예제의 전체 목록은 `--list`에서 확인합니다. KITTI Object1장·Raw8프레임은 별도 기존 캐시이며, EuRoC 및 다른 후보는 참조 항목입니다. 공식 공개 HTTPS 주소에서 선택한 파일만 받으며 개인정보나 토큰을 사용하지 않습니다.
 
 ## 스테레오·RGB-D 입력
 
-KITTI stereo sampler는 기존 camera02 파일을 검증해 재사용하고 camera03·양쪽 clock·보정을 확보합니다. 원본 P2/P3에서 작은 y/z 성분도 포함한 상대 translation을 계산한 뒤 `cv2.stereoRectify`로 수평 정합합니다. 실제 확보 작업은18개 기존 파일을 재사용해14,087,093바이트를 받았습니다. metric baseline은 약0.532719m이며16쌍 모두 SGBM을 실행했습니다. 검출·depth GT 정확도 평가는 수행하지 않았습니다.
+KITTI 0005·0009 컬러 스테레오 예제는 양쪽 원본 시각과 보정을 사용합니다. 0005는 기존 camera02 파일을 검증해 재사용할 수 있습니다. 원본 P2/P3에서 작은 y/z 성분도 포함한 상대 translation을 계산한 뒤 `cv2.stereoRectify`로 수평 정합합니다. 16쌍 예제의 실제 확보 작업은 기존 파일 18개를 재사용해 14,087,093바이트를 받았습니다. metric baseline은 약 0.532719 m이며 16쌍 모두 SGBM을 실행했습니다. 검출·depth GT 정확도 평가는 수행하지 않았습니다.
+
+매핑용 KITTI 0027 예제는 2011-09-30 drive 0027의 동기화된 흑백 camera00/01의 원본 프레임 0–619를 씁니다. 원본 촬영 시각 기준으로 64.3274초이며 원본 보정값으로 미터 단위 스테레오 깊이를 계산합니다. **Mapping → 3D Map**에서 **Choose dataset** 또는 **Change dataset**을 눌러 **Examples**에서 KITTI 0027을 검색합니다. **Open example** 또는 **Download and open**으로 연 뒤 **Build 3D map**을 누릅니다.
 
 Redwood는 [공식 Open3D release archive](https://github.com/isl-org/open3d_downloads/releases/download/20220301-data/SampleRedwoodRGBDImages.zip)의3,772,513바이트를 SHA256 `4f161ba04d81cbe628fc69dac20552749f1b255b0090fe51c766e5d02355937b` 및 ZIP CRC로 검사합니다. 제공된 camera JSON의 column-major intrinsic을 변환하고 등록된 optical-Z depth1000 units/m를 사용합니다. 파일명 순서 외의 capture clock이 없어100ms 간격은 명시적 synthetic ordering입니다. `odometry.log`·`trajectory.log`는 reference로만 보존하고 PLY 예제를 Studio의 복원 결과로 사용하지 않습니다. 원본 데이터 재배포 조건은 확인되지 않아 로컬 캐시에 보관합니다.
 
+Fountain은 [Open3D의 공식 키프레임 예제](https://www.open3d.org/docs/latest/python_api/open3d.data.SampleFountainRGBDImages.html)입니다. Open3D 예제와 같은 명목 PrimeSense 내부 파라미터와 원본의 근사 RGB·깊이 정합을 사용합니다. 파일명에서 읽은 원본 시각의 최대 RGB·깊이 차이는 16.340 ms입니다. 키프레임 사이 이동이 큰 구간에서는 ORB 특징점을 더 많이 추출하고 기존 추정 검증 기준을 적용합니다.
+
+**TUM Freiburg 3 Long Office**는 사무실 환경을 촬영한 실내 RGB-D 녹화입니다. 앱에서 짝지은 2,488쌍은 원본 시각 기준 87.14초를 덮습니다. 공식 TGZ의 원본 촬영 시각으로 컬러·깊이를 시간 차이 최대 20 ms인 쌍으로 묶습니다. 원본 영상은 컬러와 깊이의 정합 및 왜곡 보정이 적용된 상태입니다. 공개된 Freiburg 3 RGB 내부 파라미터와 미터당 5,000 깊이 단위를 사용합니다. [TUM RGB-D 공식 데이터셋](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/), [TUM 파일 형식과 카메라 보정](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats)
+
+**Mapping → 3D Map**에서 **Choose dataset** 또는 **Change dataset**을 눌러 **Examples**에서 이 예제를 검색합니다. **Open example** 또는 **Download and open**으로 열고 **Build 3D map**을 실행하면 기본으로 전체 녹화를 사용합니다. 지도 복원에는 RGB-D를 사용하고 IMU 데이터는 융합하지 않습니다.
+
 폴더의 `stereo.json` 또는 `rgbd.json`을 자동 인식합니다. 기존 TUM RGB-only 부분집합에 depth가 생겼다고 표시하지 않습니다. [앱 실행과 결과 저장](workbench.md), [RGB-D 좌표·시각·floor 조건](visual-navigation.md), [stereo 어댑터](../python/studio_extra_sources.py) 및 [RGB-D 어댑터](../python/studio_rgbd.py)를 참고합니다.
 
-전송 상한은 **작업당 기본 160,000,000바이트, 최대 250,000,000바이트**입니다. 더 작은 값을 지정할 수 있습니다. `all`은 선택한 샘플들이 한 작업 예산을 공유합니다. 이전 작업의 수신량은 새 작업 예산을 소비하지 않습니다. `.cache/examples/extended-download-ledger.json`은 별도로 전체 수신 이력을 보존합니다. 실제 수신량과 남은 예산은 해당 작업 기준입니다.
+앱의 다운로드 한도는 **작업당 기본 160 MB, 최대 2,000 MB**입니다. 예제에 더 큰 한도가 필요하면 앱에서 그 다운로드에 한해 적용할 수 있습니다. KITTI 120쌍 예제의 일회 한도는 220 MB, 620쌍 예제는 340 MB입니다. `all`은 선택한 샘플들이 한 작업 예산을 공유합니다. 이전 작업의 수신량은 새 작업 예산을 소비하지 않습니다. `.cache/examples/extended-download-ledger.json`은 별도로 전체 수신 이력을 보존합니다. 실제 수신량과 남은 예산은 해당 작업 기준입니다.
 
 같은 캐시의 동시 다운로드는 PID 잠금으로 막습니다. 완료된 샘플은 SHA256을 확인하고 네트워크 없이 재사용합니다. 모든 원본 파일과 `SOURCE.json`은 같은 디렉터리의 `.part`에 쓴 뒤 원자적으로 교체합니다. 완료 여부는 모든 검증을 마친 뒤에만 true가 됩니다. 취소는 HTTP 요청 전·256KiB 수신 단위·파일 처리 사이에 확인합니다. 네트워크 호출이 멈추면 앱 작업 프로세스가 종료될 수 있으며, 그 요청에서 아직 완성하지 못한 파일은 다음에 다시 받습니다.
 

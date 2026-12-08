@@ -22,24 +22,52 @@ def metric_frame(units, gravity_aligned, frame_id):
 
 
 class VoxelCloud:
-    def __init__(self, voxel_size_m=.05, max_points=20000):
+    def __init__(self, voxel_size_m=.05, max_points=20000, *, preserve_coverage=False):
         if not np.isfinite(voxel_size_m) or voxel_size_m <= 0 or not isinstance(max_points, int) or not 1 <= max_points <= 200000:
             raise ValueError("Choose a positive metric voxel size and bounded point count")
         self.voxel_size_m, self.max_points = float(voxel_size_m), max_points
+        self.preserve_coverage = preserve_coverage
         self.cells = OrderedDict()
         self.dropped = 0
+
+    def _keys(self, points):
+        # Center coarsening cells at the origin so even a one-point budget can merge opposite sides.
+        offset = .5 if self.preserve_coverage else 0.
+        return np.floor(points / self.voxel_size_m + offset).astype(np.int64)
+
+    def _merge_coverage(self, keys, points, colors, counts):
+        for key, point, color, count in zip(map(tuple, keys), points, colors, counts):
+            previous = self.cells.get(key)
+            if previous is None:
+                # A retained centroid must not keep the entire scan array alive.
+                self.cells[key] = (point.copy(), color.copy(), count)
+                continue
+            old_point, old_color, old_count = previous
+            count += old_count
+            previous_fraction = old_count / count
+            self.cells[key] = (old_point * previous_fraction + point * (1 - previous_fraction),
+                               old_color * previous_fraction + color * (1 - previous_fraction), count)
 
     def add(self, points, colors_rgb):
         points, colors = np.asarray(points, float), np.asarray(colors_rgb)
         if points.ndim != 2 or points.shape[1] != 3 or colors.shape != points.shape or not np.isfinite(points).all() or \
                 not np.isfinite(colors).all() or np.any(colors < 0) or np.any(colors > 255):
             raise ValueError("Cloud needs finite metric XYZ and matching RGB byte colors")
-        keys = np.floor(points / self.voxel_size_m).astype(np.int64)
+        keys = self._keys(points)
         # Average a scan's contributions before touching bounded persistent state.
         unique, inverse = np.unique(keys, axis=0, return_inverse=True)
         count = np.bincount(inverse)
         xyz = np.column_stack([np.bincount(inverse, weights=points[:, i]) / count for i in range(3)])
         rgb = np.column_stack([np.bincount(inverse, weights=colors[:, i]) / count for i in range(3)])
+        if self.preserve_coverage:
+            self._merge_coverage(unique, xyz, rgb, count)
+            while len(self.cells) > self.max_points:
+                self.voxel_size_m *= 2
+                centers, colors, counts = zip(*self.cells.values())
+                self.cells.clear()
+                self._merge_coverage(self._keys(np.asarray(centers)), centers, colors, counts)
+            return
+
         for key, point, color in zip(map(tuple, unique), xyz, rgb):
             if key in self.cells:
                 old_point, old_color, weight = self.cells.pop(key)
@@ -56,7 +84,9 @@ class VoxelCloud:
         return {"units": "meters", "points": [p.tolist() for p, _, _ in self.cells.values()],
                 "colors_rgb": [np.rint(c).astype(np.uint8).tolist() for _, c, _ in self.cells.values()],
                 "voxel_size_m": self.voxel_size_m, "max_points": self.max_points,
-                "dropped_voxels": self.dropped, "retention": "bounded recently observed voxels"}
+                "dropped_voxels": self.dropped,
+                "retention": "adaptive voxel coarsening for route coverage" if self.preserve_coverage
+                             else "bounded recently observed voxels"}
 
 
 def _ray_cells(x0, y0, x1, y1):

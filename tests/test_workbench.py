@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 import yaml
 
@@ -51,6 +52,64 @@ class WorkbenchTests(unittest.TestCase):
             json.dumps(response,allow_nan=False)
             with self.assertRaisesRegex(ValueError,"valid metric occupancy"):
                 worker.handle({"op":"workbench","action":"grid_export","output_dir":directory})
+
+    def test_active_mapping_range_keeps_original_preview_and_export_indices(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture=Fixture(directory)
+            work=Workbench()
+            request={"action":"mapping_open","path":directory,"first_frame":1,"max_frames":2}
+            response,pixels=work.handle(request)
+            report=response["workspace"]["report"]
+            self.assertEqual((report["first_frame"],report["last_frame"],report["next_frame"]),(1,2,1))
+            self.assertEqual(Path(report["source_path"]),Path(directory).resolve())
+            self.assertEqual(report["preview_frame"],1)
+            expected=cv2.cvtColor(work.session.source.read(1)[0],cv2.COLOR_BGR2RGBA).tobytes()
+            self.assertEqual(pixels,expected)
+
+            stats,pixels=work.handle({"action":"mapping_advance","frames":1})
+            self.assertEqual(stats,{"processed_frames":1,"next_frame":2,"image_bytes":0})
+            self.assertIsNone(pixels)
+            response,_=work.handle({"action":"mapping_step"})
+            report=response["workspace"]["report"]
+            self.assertEqual(report["last_pose"]["frame"],2)
+            self.assertEqual(report["preview_frame"],2)
+            self.assertIsNone(report["next_frame"])
+            with self.assertRaisesRegex(ValueError,"start frame"):
+                work.handle({**request,"first_frame":5})
+            response,_=work.handle({"action":"mapping_result"})
+            self.assertEqual(response["workspace"]["report"]["accepted_poses"],2)
+
+            response,_=work.handle({"action":"localize","index":0})
+            localization=response["workspace"]["report"]["localization"]
+            self.assertEqual(localization["query_frame"],0)
+            self.assertFalse(localization["query_used_in_current_map"])
+            response,_=work.handle({"action":"mapping_export","output_dir":str(fixture.root/"output")})
+            saved=Path(response["workspace"]["report"]["exports"]["metadata"])
+            exported=json.loads(saved.read_text(encoding="utf-8"))
+            self.assertEqual([pose["frame"] for pose in exported["poses"]],[1,2])
+            self.assertEqual([pose["timestamp_ns"] for pose in exported["poses"]],
+                             [frame["timestamp_ns"] for frame in fixture.manifest["frames"][1:]])
+
+            response,_=work.handle({**request,"action":"mapping_run"})
+            self.assertEqual(response["workspace"]["report"]["processed_frames"],2)
+            self.assertEqual(response["workspace"]["report"]["preview_frame"],2)
+
+    def test_mapping_range_keeps_all_620_frames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(directory)
+            frame = fixture.manifest["frames"][0]
+            stamp = frame["timestamp_ns"]
+            count = 620
+            fixture.manifest["frames"] = [
+                {**frame, "timestamp_ns": stamp + index * 100_000_000,
+                 "depth_timestamp_ns": stamp + index * 100_000_000}
+                for index in range(count)
+            ]
+            fixture.save(fixture.manifest)
+            work = Workbench()
+            response, _ = work.handle({"action": "mapping_open", "path": directory, "max_frames": count})
+            report = response["workspace"]["report"]
+            self.assertEqual((report["first_frame"], report["last_frame"], report["next_frame"]), (0, count - 1, 0))
 
     def test_grid_route_survives_ros_export_import_and_context_switch(self):
         with tempfile.TemporaryDirectory() as directory:

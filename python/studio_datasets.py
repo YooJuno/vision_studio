@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import cv2
 import numpy as np
+from studio_core import read_image
 
 
 def timestamp_ns(text,integer_ns=False):
@@ -338,7 +339,7 @@ class IndexedCameraSource:
         return int(self.timestamps_ns[i])
 
     def _finish(self,calibration):
-        first=cv2.imread(str(self.paths[0]),cv2.IMREAD_COLOR)
+        first=read_image(self.paths[0])
         if first is None:
             raise ValueError(f"Cannot decode dataset image {self.paths[0]}")
         self.width,self.height=first.shape[1],first.shape[0]
@@ -357,7 +358,7 @@ class IndexedCameraSource:
     def read(self,i):
         if not 0<=i<self.count:
             raise ValueError("Frame outside source")
-        image=cv2.imread(str(self.paths[i]),cv2.IMREAD_COLOR)
+        image=read_image(self.paths[i])
         if image is None:
             raise ValueError(f"Cannot decode {self.paths[i]}")
         if self.calibration is not None:
@@ -406,7 +407,7 @@ class EurocSource(IndexedCameraSource):
         if not (camera/"data.csv").is_file() or not (camera/"sensor.yaml").is_file():
             raise ValueError("Incomplete EuRoC camera: data.csv and sensor.yaml are required")
         self.timestamps_ns,self.paths=_image_index(camera/"data.csv",camera/"data",True,True)
-        image=cv2.imread(str(self.paths[0]),cv2.IMREAD_COLOR)
+        image=read_image(self.paths[0])
         if image is None:
             raise ValueError("Cannot decode EuRoC camera image")
         calibration=CameraCalibration(camera/"sensor.yaml",_yaml(camera/"sensor.yaml"),
@@ -418,7 +419,7 @@ class EurocSource(IndexedCameraSource):
             folder=self.root/name
             if (folder/"data.csv").is_file() and (folder/"sensor.yaml").is_file():
                 ts,paths=_image_index(folder/"data.csv",folder/"data",True,True)
-                raw=cv2.imread(str(paths[0]),cv2.IMREAD_COLOR)
+                raw=read_image(paths[0])
                 if raw is None: raise ValueError(f"Cannot decode EuRoC {name}")
                 cal=calibration if name==primary else CameraCalibration(folder/"sensor.yaml",_yaml(folder/"sensor.yaml"),(raw.shape[1],raw.shape[0]),True)
                 self.cameras[name]={"timestamps_ns":ts,"paths":paths,"calibration":cal,
@@ -439,7 +440,7 @@ class EurocSource(IndexedCameraSource):
         index=stream["lookup"].get(self.timestamp_ns(i))
         if index is None:
             return None,{"available":False,"reason":"no exact stereo timestamp match"}
-        image=cv2.imread(str(stream["paths"][index]),cv2.IMREAD_COLOR)
+        image=read_image(stream["paths"][index])
         if image is None: raise ValueError("Cannot decode secondary camera")
         return stream["calibration"].apply(image),{"available":True,"stream":secondary,
             "timestamp_ns":self.timestamp_ns(i),"calibration":stream["calibration"].info(),
@@ -476,7 +477,7 @@ class TumRgbdSource(IndexedCameraSource):
         self.root=Path(root)
         self.name=str(self.root)
         self.timestamps_ns,self.paths=_image_index(self.root/"rgb.txt",self.root)
-        image=cv2.imread(str(self.paths[0]),cv2.IMREAD_COLOR)
+        image=read_image(self.paths[0])
         if image is None: raise ValueError("Cannot decode TUM RGB image")
         config=self.root/"calibration.json"
         data=json.loads(config.read_text()) if config.is_file() else None
@@ -506,7 +507,7 @@ class TumRgbdSource(IndexedCameraSource):
             return None,{"available":False,"reason":"no depth image within 20 ms of RGB"}
         if not self.depth_paths[index].is_file():
             return None,{"available":False,"reason":"depth index exists but its image payload is absent"}
-        depth=cv2.imread(str(self.depth_paths[index]),cv2.IMREAD_UNCHANGED)
+        depth=read_image(self.depth_paths[index],cv2.IMREAD_UNCHANGED)
         if depth is None or depth.ndim!=2 or depth.dtype!=np.uint16 or depth.shape!=(self.height,self.width):
             raise ValueError("TUM depth must be uint16 PNG matching original RGB dimensions")
         return depth,{"available":True,"timestamp_ns":int(self.depth_timestamps_ns[index]),

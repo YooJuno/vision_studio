@@ -82,13 +82,13 @@ class SegmentationTests(unittest.TestCase):
     def test_imported_id_mask_and_missing_mask(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
-            cv2.imwrite(str(root/"0.png"),np.zeros((48,64,3),np.uint8))
+            (root/"0.png").write_bytes(cv2.imencode(".png",np.zeros((48,64,3),np.uint8))[1].tobytes())
             source=FileSource(root)
             mask,info=source.semantic_mask(0)
             self.assertIsNone(mask)
             (root/"masks").mkdir()
             expected=np.zeros((48,64),np.uint8); expected[:,32:]=7
-            cv2.imwrite(str(root/"masks"/"0.png"),expected)
+            (root/"masks"/"0.png").write_bytes(cv2.imencode(".png",expected)[1].tobytes())
             source=FileSource(root)
             actual,info=source.semantic_mask(0)
             np.testing.assert_array_equal(actual,expected)
@@ -118,7 +118,33 @@ class SegmentationTests(unittest.TestCase):
             result,pixels=engine.handle({"op":"frame","index":1,"view":"segmentation","segmentation_model":"pphumanseg"})
         self.assertEqual(result["view"],"rgb")
         self.assertFalse(result["segmentation"]["available"])
+        self.assertEqual(result["segmentation"]["model"],"pphumanseg")
         self.assertIn("weights not installed",result["segmentation"]["error"])
+
+    def test_missing_ground_truth_is_reported_without_changing_rgb(self):
+        engine=Engine(); engine.handle({"op":"demo"})
+        request={"op":"frame","index":0,"overlays":False}
+        _,rgb=engine.handle(request)
+        missing={"kind":"ground_truth","error":"No imported semantic mask for this camera frame"}
+        with mock.patch.object(engine.source,"semantic_mask",return_value=(None,missing)):
+            result,pixels=engine.handle({**request,"view":"segmentation","model":"annotation"})
+        self.assertEqual(pixels,rgb)
+        self.assertEqual(result["view"],"rgb")
+        self.assertEqual(result["segmentation"]["kind"],"ground_truth")
+        self.assertFalse(result["segmentation"]["available"])
+        self.assertEqual(result["segmentation"]["error"],missing["error"])
+
+    def test_person_segmenter_passes_onnx_bytes_from_non_ascii_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"모델.onnx"
+            weights=b"fake model bytes"
+            path.write_bytes(weights)
+            with mock.patch("studio_segmentation.valid_weights",return_value=True), \
+                 mock.patch("studio_segmentation.cv2.dnn.readNetFromONNX") as reader:
+                PersonSegmentation(path)
+        buffer=reader.call_args.args[0]
+        self.assertEqual(buffer.dtype,np.uint8)
+        self.assertEqual(buffer.tobytes(),weights)
 
     @unittest.skipUnless(valid_weights(model_path("pphumanseg")),"optional weights are not installed")
     def test_published_person_segmenter_cpu_inference(self):

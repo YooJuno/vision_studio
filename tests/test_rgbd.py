@@ -12,6 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from studio_rgbd import RgbdSource, RgbdMappingSession, backproject, estimate_pnp, localize_frame, run_rgbd_mapping
 
 
+def write_png(path, image):
+    ok, png = cv2.imencode(".png", image)
+    if not ok:
+        raise ValueError("Could not encode the RGB-D test image")
+    path.write_bytes(png.tobytes())
+
+
 class Fixture:
     def __init__(self, directory):
         self.root = Path(directory)
@@ -23,8 +30,8 @@ class Fixture:
         frames = []
         for i in range(3):
             image = cv2.warpAffine(bgr, np.array([[1., 0, -7 * i], [0, 1., 0]]), (self.width, self.height))
-            cv2.imwrite(str(self.root / f"rgb{i}.png"), image)
-            cv2.imwrite(str(self.root / f"depth{i}.png"), np.full((self.height, self.width), 3000, np.uint16))
+            write_png(self.root / f"rgb{i}.png", image)
+            write_png(self.root / f"depth{i}.png", np.full((self.height, self.width), 3000, np.uint16))
             stamp = 1723544300123456789 + i * 100000000
             frames.append({"rgb": f"rgb{i}.png", "depth": f"depth{i}.png", "timestamp_ns": stamp, "depth_timestamp_ns": stamp})
         self.manifest = {"schema_version": 1, "type": "rgbd",
@@ -70,8 +77,28 @@ class RgbdTests(unittest.TestCase):
                 value = copy.deepcopy(fixture.manifest); mutation(value); fixture.save(value)
                 with self.assertRaises(ValueError): RgbdSource(temporary)
             fixture.save(fixture.manifest)
-            cv2.imwrite(str(fixture.root / "depth1.png"), np.ones((20, 20), np.uint16))
+            write_png(fixture.root / "depth1.png", np.ones((20, 20), np.uint16))
             with self.assertRaisesRegex(ValueError, "dimensions"): RgbdSource(temporary).read(1)
+
+    def test_rgbd_manifest_feature_hint_uses_session_bounds_and_explicit_override(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = Fixture(temporary)
+            baseline = RgbdMappingSession(temporary).options
+            fixture.manifest["mapping_options"] = {"orb_features": 8000}
+            fixture.save(fixture.manifest)
+            mapped = RgbdMappingSession(temporary)
+            self.assertEqual(mapped.options, {**baseline, "orb_features": 8000})
+            self.assertEqual(mapped.orb.getMaxFeatures(), 8000)
+            override = RgbdMappingSession(temporary, {"orb_features": 2100})
+            self.assertEqual(override.orb.getMaxFeatures(), 2100)
+            fixture.manifest["mapping_options"]["orb_features"] = 10001
+            fixture.save(fixture.manifest)
+            with self.assertRaisesRegex(ValueError, "bounded RGB-D option: orb_features"):
+                RgbdMappingSession(temporary)
+            fixture.manifest["mapping_options"] = {"min_inliers": 6}
+            fixture.save(fixture.manifest)
+            with self.assertRaisesRegex(ValueError, "supports only orb_features"):
+                RgbdMappingSession(temporary)
 
     def test_actual_pnp_rejects_outliers_and_recovers_metric_transform(self):
         rng = np.random.default_rng(8)
@@ -119,7 +146,7 @@ class RgbdTests(unittest.TestCase):
             session = RgbdMappingSession(temporary)
             session.step()
             before = session.cloud.view()
-            cv2.imwrite(str(fixture.root / "rgb1.png"), np.full((fixture.height, fixture.width, 3), 100, np.uint8))
+            write_png(fixture.root / "rgb1.png", np.full((fixture.height, fixture.width, 3), 100, np.uint8))
             row = session.step()
             self.assertFalse(row["pose_valid"])
             self.assertEqual(before, session.cloud.view())
@@ -144,6 +171,27 @@ class RgbdTests(unittest.TestCase):
             no_match = localize_frame(np.zeros_like(image), fixture.manifest["camera"], folder)
             self.assertFalse(no_match["pose_valid"])
             self.assertNotIn("position", no_match)
+
+    def test_later_range_does_not_relabel_the_original_world_alignment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = Fixture(temporary)
+            world_from_camera0 = np.eye(4)
+            world_from_camera0[:3, 3] = [4., 2., 1.]
+            fixture.manifest["world"].update(frame_id="world", gravity_aligned=True, floor_z_m=0.,
+                alignment_source="known pose", T_world_camera0_flu=world_from_camera0.tolist())
+            fixture.save(fixture.manifest)
+
+            result = run_rgbd_mapping(temporary, {"first_frame": 1, "max_frames": 500, "include_grid": True})
+            self.assertEqual((result["first_frame"], result["last_frame"]), (1, 2))
+            self.assertIsNone(result["next_frame"])
+            self.assertEqual([pose["frame"] for pose in result["poses"]], [1, 2])
+            self.assertEqual(result["poses"][1]["reference_frame"], 1)
+            self.assertEqual(result["frame_id"], "camera1_flu")
+            np.testing.assert_allclose(result["poses"][0]["position"], [0, 0, 0])
+            self.assertFalse(result["gravity_aligned"])
+            self.assertFalse(result["grid"]["available"])
+            with self.assertRaisesRegex(ValueError, "start frame"):
+                RgbdMappingSession(temporary, {"first_frame": 3})
 
     def test_explicit_gravity_and_floor_allow_offline_nav2_export(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -205,7 +205,8 @@ class _OpenCvDetector:
             raise ValueError(state["error"])
         self.model=model;self.threshold=threshold;self.nms_threshold=nms_threshold
         artifact=_spec(model)["artifacts"][0]
-        self.net=cv2.dnn.readNet(str(model_directory(model)/artifact["filename"]))
+        weights=model_directory(model)/artifact["filename"]
+        self.net=cv2.dnn.readNetFromONNX(np.frombuffer(weights.read_bytes(),np.uint8))
         self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
         self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
 

@@ -23,6 +23,7 @@ import ssl
 import sys
 import struct
 import tarfile
+import time
 import urllib.request
 import uuid
 import zipfile
@@ -37,7 +38,7 @@ if __name__=="__main__":
 PROJECT_ROOT = RESOURCE_ROOT
 DEFAULT_CACHE = STATE_ROOT / ".cache" / "examples"
 DEFAULT_LIMIT = 160_000_000
-MAX_LIMIT = 250_000_000
+MAX_LIMIT = 2_000_000_000
 MAX_MEMBER = 32_000_000
 
 
@@ -120,7 +121,17 @@ class Budget:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.data, indent=2) + "\n")
-        temporary.replace(self.path)
+        for attempt in range(4):
+            try:
+                temporary.replace(self.path)
+                break
+            except PermissionError:
+                if sys.platform != "win32" or attempt == 3:
+                    raise
+                # A reader can temporarily deny replacement on Windows. Persist
+                # bytes already received before processing a pending cancellation.
+                cancelling = self.cancel_callback is not None and self.cancel_callback()
+                time.sleep(.01 if cancelling else .025 * (attempt + 1))
 
 
 class HTTPRange(io.RawIOBase):
@@ -136,9 +147,10 @@ class HTTPRange(io.RawIOBase):
             request, context=context, timeout=self.timeout))
         self._fetch(0, 1)  # Determine total length through a verified byte range.
 
-    def _fetch(self, start, count):
-        self.budget.check(count)
-        self.budget.emit(phase="downloading")
+    def _fetch(self, start, count, *, budget=None):
+        operation = self.budget if budget is None else budget
+        operation.check(count)
+        operation.emit(phase="downloading")
         headers = {"Range": f"bytes={start}-{start+count-1}",
                    "Accept-Encoding": "identity", "User-Agent": "VisionStudio-dataset-sampler/1"}
         if self.etag and not self.etag.startswith("W/"):
@@ -162,26 +174,27 @@ class HTTPRange(io.RawIOBase):
             etag = response.headers.get("ETag")
             if self.etag is not None and etag != self.etag:
                 raise DownloadError("Archive ETag changed during download")
-            self.size, self.etag = total, etag
-            self.modified = response.headers.get("Last-Modified")
+            modified = response.headers.get("Last-Modified")
+            if budget is None:
+                self.size, self.etag, self.modified = total, etag, modified
             chunks, received = [], 0
             try:
                 while received < count:
-                    self.budget.checkpoint()
+                    operation.checkpoint()
                     block = response.read(min(262144, count-received))
                     if not block:
                         break
                     chunks.append(block)
                     received += len(block)
-                    self.budget.emit(pending_received=received)
-                    self.budget.checkpoint()
+                    operation.emit(pending_received=received)
+                    operation.checkpoint()
             finally:
-                self.budget.record(self.url, start, count, received,
+                operation.record(self.url, start, count, received,
                     {"status": 206, "content_range": f"bytes {begin}-{end}/{total}",
-                     "etag": etag, "last_modified": self.modified})
+                     "etag": etag, "last_modified": modified})
             if received != count:
                 raise DownloadError("Truncated HTTP range response")
-            self.budget.checkpoint()
+            operation.checkpoint()
             return b"".join(chunks)
 
     def readable(self):
@@ -215,6 +228,12 @@ class HTTPRange(io.RawIOBase):
     def at(self, offset, count):
         self.seek(offset)
         return self.read(count)
+
+    def fetch_range(self, offset, count, *, budget):
+        """Read an exact bounded range without mutating the archive cursor."""
+        if not (0 < count <= MAX_MEMBER and 0 <= offset <= self.size - count):
+            raise DownloadError("Invalid bounded archive range")
+        return self._fetch(offset, count, budget=budget)
 
 
 def safe_path(root, member):
@@ -274,9 +293,9 @@ def extract_zip(remote, info, root, name):
 
 
 def load_catalog():
-    catalog=json.loads((PROJECT_ROOT/"config/datasets.json").read_text())
+    catalog=json.loads((PROJECT_ROOT/"config/datasets.json").read_text(encoding="utf-8"))
     extra=PROJECT_ROOT/"config/additional_datasets.json"
-    if extra.is_file():catalog["datasets"].extend(json.loads(extra.read_text())["datasets"])
+    if extra.is_file():catalog["datasets"].extend(json.loads(extra.read_text(encoding="utf-8"))["datasets"])
     return catalog
 
 
@@ -361,7 +380,8 @@ def color_mask_to_ids(rgb, classes):
 
 def decoded_image(path):
     import cv2
-    image = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    from studio_core import read_image
+    image = read_image(path, cv2.IMREAD_UNCHANGED)
     if image is None:
         raise DownloadError(f"Image decode failed: {path}")
     return image
@@ -761,8 +781,19 @@ def fetch_redwood(item,cache,budget):
     return fetch_redwood_rgbd(item,cache,budget)
 
 
+def fetch_fountain(item,cache,budget):
+    from studio_fountain_sample import fetch_fountain_rgbd
+    return fetch_fountain_rgbd(item,cache,budget)
+
+
+def fetch_tum_office(item,cache,budget):
+    from studio_tum_sample import fetch_tum_rgbd
+    return fetch_tum_rgbd(item,cache,budget)
+
+
 SAMPLERS={"camvid":fetch_camvid,"tum_prefix":fetch_tum,"kitti_raw":fetch_kitti_raw,"surround_avm":fetch_surround,
-          "kitti_stereo":fetch_stereo,"redwood_rgbd":fetch_redwood}
+          "kitti_stereo":fetch_stereo,"redwood_rgbd":fetch_redwood,"fountain_rgbd":fetch_fountain,
+          "tum_fr3_long_office":fetch_tum_office}
 
 
 def fetch_dataset(dataset_id,cache=DEFAULT_CACHE,progress=None,cancel=None,max_bytes=DEFAULT_LIMIT):
@@ -811,7 +842,7 @@ def main(argv=None):
     parser.add_argument("--dataset", default="all", help="Dataset id from config/datasets.json, or all")
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     parser.add_argument("--max-bytes", type=int, default=DEFAULT_LIMIT,
-                        help="Transfer cap for this operation; at most 250000000 bytes")
+                        help=f"Transfer cap for this operation; at most {MAX_LIMIT} bytes")
     parser.add_argument("--list", action="store_true", help="List supported samplers without network access")
     args = parser.parse_args(argv)
     if args.list:

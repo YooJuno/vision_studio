@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import cv2
 import numpy as np
+from studio_core import read_image
 
 
 def _integer(value,name):
@@ -52,7 +53,7 @@ class StereoSource:
         manifest=selected/"stereo.json" if selected.is_dir() else selected
         self.root=manifest.parent
         if manifest.stat().st_size>32_000_000:raise ValueError("Stereo manifest exceeds32MB")
-        data=json.loads(manifest.read_text())
+        data=json.loads(manifest.read_text(encoding="utf-8"))
         try:json.dumps(data,allow_nan=False)
         except (ValueError,TypeError) as error:raise ValueError("Stereo manifest contains nonfinite values") from error
         if not isinstance(data,dict) or type(data.get("schema_version")) is not int or data.get("schema_version")!=1 or data.get("type")!="stereo":
@@ -93,7 +94,7 @@ class StereoSource:
         cameras=data.get("cameras",{})
         if not isinstance(cameras,dict) or not all(isinstance(cameras.get(name),dict) for name in ["left","right"]):
             raise ValueError("Stereo manifest needs cameras.left and cameras.right calibration")
-        first=[cv2.imread(str(self.paths[0])),cv2.imread(str(self.right_paths[0]))]
+        first=[read_image(self.paths[0]),read_image(self.right_paths[0])]
         if any(image is None for image in first):raise ValueError("Cannot decode first stereo pair")
         if first[0].shape!=first[1].shape:raise ValueError("Stereo left/right images must have equal sizes")
         self.height,self.width=first[0].shape[:2]
@@ -141,6 +142,7 @@ class StereoSource:
             "cx_left":float(p1[0,2]),"cx_right":float(p2[0,2]),"max_skew_ns":self.max_skew_ns,
             "observed_max_skew_ns":self.observed_max_skew_ns,"clock_id":self.clock_id}
         self.vo_supported=self.count>=2 and data.get("consecutive_frames",True) is not False
+        self.stereo_mapping_supported=self.vo_supported and self.width>=22 and self.height>=16
         self.vo_unavailable_reason="" if self.vo_supported else "Ordered monocular VO needs at least two consecutive stereo-left frames"
         self._cached_index=None;self._cached_pair=None
 
@@ -152,7 +154,7 @@ class StereoSource:
             raise ValueError("Frame outside stereo source")
         hit=self._cached_index==index and self._cached_pair is not None
         if not hit:
-            images=[cv2.imread(str(self.paths[index])),cv2.imread(str(self.right_paths[index]))]
+            images=[read_image(self.paths[index]),read_image(self.right_paths[index])]
             if any(image is None or image.shape!=(self.height,self.width,3) for image in images):
                 raise ValueError("Stereo frame decode failed or image size changed")
             pair=tuple(cv2.remap(image,*mapping,interpolation=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
@@ -188,7 +190,8 @@ class StereoSource:
 
     def dataset_metadata(self):
         return {"dataset_format":self.dataset_format,"camera_view":self.camera_view,"primary_stream":"left",
-            "stereo_supported":True,"stereo_rectification_applied":True,"stereo":dict(self.stereo_parameters),
+            "stereo_supported":True,"stereo_mapping_supported":self.stereo_mapping_supported,
+            "stereo_rectification_applied":True,"stereo":dict(self.stereo_parameters),
             "timestamp_domain":self.clock_id,"timestamp_origin_ns":self.timestamp_ns(0),
             "relative_time_origin_ns":self.timestamp_ns(0),"original_size":[self.width,self.height],
             "processed_size":[self.width,self.height],"camera_model":"pinhole","consecutive_frames":self.original.get("consecutive_frames"),
@@ -201,3 +204,48 @@ class StereoSource:
     def semantic_mask(self,index):return None,{"available":False,"kind":"ground_truth","error":"No stereo semantic annotation supplied"}
     def set_calibration(self,path):raise ValueError("Stereo calibration is bound to both cameras; edit and reopen stereo.json instead of overriding one camera")
     def close(self):self._cached_index=None;self._cached_pair=None
+
+
+
+class StereoMappingSource:
+    """Expose rectified left images and derived optical-Z depth to metric mapping."""
+
+    def __init__(self, path):
+        self.stereo = StereoSource(path)
+        if not self.stereo.stereo_mapping_supported:
+            raise ValueError("Stereo mapping needs at least two ordered pairs with enough pixels for disparity")
+        self.input_path = self.stereo.input_path
+        self.path = Path(self.stereo.manifest_path)
+        self.count = self.stereo.count
+        self.width, self.height = self.stereo.width, self.stereo.height
+        self.k = self.stereo.k
+        self.camera = {"model": "pinhole", "calibrated": True, "rectified": True,
+                       "width": self.width, "height": self.height, "K": self.k.tolist(), "D": []}
+        self.initial_flu = np.eye(4)
+        self.world = {"frame_id": "camera0_flu", "units": "meters", "gravity_aligned": False}
+        self.num_disparities = max(16, min(128, self.width // 64 * 16))
+        self.max_depth_m = 40.
+        self.depth = {"source": "stereo_sgbm", "derived": True, "registered_to": "rgb",
+                      "measurement": "optical_z", "units_per_meter": 1., "invalid_value": 0,
+                      "num_disparities": self.num_disparities, "max_depth_m": self.max_depth_m}
+        self.timing = {"clock_id": self.stereo.clock_id, "source": self.stereo.timing_source,
+                       "synthetic": not self.stereo.timestamps_recorded,
+                       "max_rgb_depth_skew_ns": self.stereo.max_skew_ns}
+
+    def read(self, index):
+        from studio_stereo import stereo_depth
+
+        pair, _ = self.stereo._pair(index)
+        calibration = self.stereo.stereo_parameters
+        _, _, depth = stereo_depth(
+            *pair, fx=calibration["fx"], baseline_m=calibration["baseline_m"], rectified=True,
+            cx_left=calibration["cx_left"], cx_right=calibration["cx_right"],
+            num_disparities=self.num_disparities, max_depth_m=self.max_depth_m)
+        np.nan_to_num(depth, copy=False, nan=0., posinf=0., neginf=0.)
+        return pair[0].copy(), depth, self.stereo.timestamp_ns(index), int(self.stereo.right_timestamps_ns[index])
+
+    def info(self):
+        return {"manifest": str(self.path), "count": self.count, "camera": self.camera,
+                "depth": self.depth, "timing": self.timing, "world": self.world, "units": "meters",
+                "ordered_frames": True, "stereo": dict(self.stereo.stereo_parameters),
+                "provenance": self.stereo.original.get("provenance", {})}

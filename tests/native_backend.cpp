@@ -63,7 +63,9 @@ cache = Path(__file__).resolve().parents[1] / ".cache"
 fixture = cache.parent / "calibration-fixture"
 fixture.mkdir()
 for index in range(2):
-    cv2.imwrite(str(fixture / (str(index) + ".png")), np.full((360, 640, 3), 40 + index * 60, np.uint8))
+    ok, png = cv2.imencode(".png", np.full((360, 640, 3), 40 + index * 60, np.uint8))
+    assert ok
+    (fixture / (str(index) + ".png")).write_bytes(png.tobytes())
 original_handle = Engine.handle
 
 def handle_with_gate(self, request):
@@ -143,6 +145,19 @@ void SourceGenerations(Backend&backend) {
   const auto ticket=backend.Frame(1,true,"rgb","annotation",state->source_generation);
   state=Await(backend,[&](const Snapshot&s){return s.frame_ticket>=ticket;},"new-generation preview");
   Require(state->index==1,"Current generation did not advance");
+
+  const auto current_generation=state->source_generation;
+  const auto current_pixels=state->pixels;
+  backend.Open("missing-recording/file.png");
+  state=Await(backend,[&](const Snapshot&s){
+    return !s.busy&&s.source_generation>current_generation&&!s.error.empty();
+  },"failed open retaining the current recording");
+  Require(state->source.value("scenario","")=="lead_departure"&&state->index==1&&
+          state->pixels==current_pixels,"Failed open discarded the current recording or frame");
+  const auto next_ticket=backend.Frame(2,true,"rgb","annotation",state->source_generation);
+  Require(next_ticket>0,"Current recording rejected playback after a failed open");
+  state=Await(backend,[&](const Snapshot&s){return s.frame_ticket>=next_ticket;},"resume after failed open");
+  Require(state->error.empty()&&state->index==2,"Playback did not recover after the failed open");
 }
 
 void CalibrationRefresh(Backend&backend,const fs::path&root) {
@@ -185,20 +200,71 @@ void DatasetSettings(const fs::path&root) {
   studio::StudioSettings settings(root);
   settings.dataset_cache=root/fs::u8path(u8"datasets space 한글");
   settings.download_max_bytes=17'000'000;settings.open_after_download=false;
-  const auto first=(settings.dataset_cache/"first").u8string();
-  Json source={{"synthetic",false},{"input_path",first},{"dataset_format","test"},{"count",2}};
+  fs::create_directories(settings.dataset_cache);
+  const auto first_path=settings.dataset_cache/fs::u8path(u8"first 녹화.mp4");
+  const auto second_path=settings.dataset_cache/"second.mp4";
+  {std::ofstream(first_path)<<"original recording";std::ofstream(second_path)<<"another recording";}
+  const auto first=first_path.u8string(),second=second_path.u8string();
+  Json source={{"synthetic",false},{"input_path",first},{"dataset_format","rgbd_mapping"},{"count",2},
+               {"rgbd_mapping_supported",true},{"vo_supported",false}};
   settings.Remember(source);
   source["count"]=3;settings.Remember(source);
   Require(settings.recent.size()==1&&settings.recent.at(0).is_object(),"Recent dataset was not stored as a single object");
   Require(settings.recent.at(0).at("frames")==3,"Reopened dataset metadata was not updated");
-  source["input_path"]=(settings.dataset_cache/"second").u8string();settings.Remember(source);
+  Json stereo={{"input_path",second},{"dataset_format","calibrated_stereo"},{"count",2},
+               {"stereo_mapping_supported",true},{"vo_supported",true}};
+  settings.Remember(stereo);
   studio::StudioSettings loaded(root);
   Require(loaded.warning.empty(),"Saved settings did not load: "+loaded.warning);
   Require(loaded.dataset_cache==settings.dataset_cache,"Unicode dataset storage path did not round-trip");
   Require(loaded.download_max_bytes==17'000'000&&!loaded.open_after_download,"Download settings were not persisted");
   Require(loaded.recent.size()==2&&loaded.recent.at(1).at("path")==first,"Recent datasets were duplicated or reordered");
+  Require(loaded.recent[0].at("mapping_supported")==true&&loaded.recent[0].at("odometry_supported")==true&&
+          loaded.recent[1].at("mapping_supported")==true&&loaded.recent[1].at("odometry_supported")==false,
+          "Saved recording capabilities did not round-trip as booleans");
+  stereo["count"]=1;loaded.Remember(stereo);
+  Require(loaded.recent[0].at("mapping_supported")==false&&loaded.recent[0].at("odometry_supported")==false,
+          "Single-frame recording inherited sequence capabilities");
   const auto last=loaded.last_dataset;loaded.Remember({{"synthetic",true}});
   Require(loaded.last_dataset==last,"Synthetic scenario replaced the remembered dataset");
+  Require(loaded.Forget(first)&&loaded.last_dataset==second&&fs::is_regular_file(first_path),
+          "Removing a saved recording changed the latest path or original file");
+  Require(!loaded.Forget(first)&&loaded.recent.size()==1,"Removing an absent recording changed the list");
+  Require(studio::StudioSettings(root).recent==loaded.recent,"Removal was not persisted");
+
+  const auto saved_file=loaded.file;
+  const auto blocked_parent=root/"settings-parent-blocked";
+  {std::ofstream(blocked_parent)<<"Not a directory";}
+  loaded.file=blocked_parent/"settings.json";
+  const auto previous_records=loaded.recent;
+  bool failed=false;
+  try {loaded.Forget(second);}catch(const std::exception&){failed=true;}
+  Require(failed&&loaded.recent==previous_records&&loaded.last_dataset==second,
+          "Failed removal did not restore the saved recording list and latest path");
+  failed=false;
+  try {loaded.Remember(source);}catch(const std::exception&){failed=true;}
+  Require(failed&&loaded.recent==previous_records&&loaded.last_dataset==second,
+          "Failed recording save did not restore settings in memory");
+  loaded.file=saved_file;
+  Require(loaded.Forget(second)&&loaded.last_dataset.empty()&&loaded.recent.empty()&&fs::is_regular_file(second_path),
+          "Removing the latest recording did not clear its resume path safely");
+  Require(studio::StudioSettings(root).last_dataset.empty(),"Latest path removal was not persisted");
+
+  Json legacy=Json::array();
+  legacy.push_back({{"path",first}});
+  legacy.push_back({{"path",second},{"format","calibrated_stereo"},{"frames",4},{"mapping_supported","true"}});
+  legacy.push_back("legacy-bare-path");
+  for(std::size_t i=0;i<studio::MaxSavedRecordings;++i)legacy.push_back({{"path","older-recording-"+std::to_string(i)}});
+  {std::ofstream stream(loaded.file);stream<<Json{{"schema_version",1},{"recent",legacy}};}
+  studio::StudioSettings older(root);
+  Require(older.warning.empty()&&older.recent.size()==studio::MaxSavedRecordings&&older.recent[0].at("path")==first&&
+          !older.recent[0].contains("mapping_supported")&&!older.recent[1].contains("mapping_supported")&&
+          older.recent[1].at("format")=="calibrated_stereo"&&older.recent[2].at("path")=="legacy-bare-path",
+          "Older recording entries were not retained with absent capabilities");
+  const auto oldest=older.recent.back();
+  stereo["input_path"]=(settings.dataset_cache/"newest").u8string();older.Remember(stereo);
+  Require(older.recent.size()==studio::MaxSavedRecordings&&older.recent.front().at("path")==stereo.at("input_path")&&
+          older.recent.back()!=oldest,"Recording limit did not keep the newest entries");
   {std::ofstream stream(loaded.file);stream<<"invalid JSON";}
   studio::StudioSettings corrupt(root);
   Require(!corrupt.warning.empty(),"Corrupt settings did not produce a recoverable warning");
@@ -226,6 +292,20 @@ void OrderedRunAndUnsampledEvents(Backend&backend) {
       unsampled_alert=true; // Frame 29 is deliberately not an RGBA preview frame.
   }
   Require(unsampled_alert,"ADAS event on image:false VO frame was lost");
+}
+
+void SelectedOdometryRange(Backend&backend) {
+  OpenDemo(backend);
+  backend.Run("orb_vo",5,"rgb","annotation",true,960,"off",12);
+  const auto state=Await(backend,[](const Snapshot&s){
+    return !s.busy&&!s.runs->empty()&&s.runs->back().complete;
+  },"selected VO range");
+  const auto& run=state->runs->back();
+  Require(state->error.empty()&&run.first_frame==12&&run.positions->size()==5&&state->index==16,
+          "VO did not process the selected original frame range");
+  std::ifstream manifest_file(fs::u8path(run.path)/"run.json");Json manifest;manifest_file>>manifest;
+  Require(manifest.at("frames").front().at("frame")==12&&manifest.at("frames").back().at("frame")==16,
+          "Export did not retain original frame indices");
 }
 
 void CancelBeforeFirstFrame(Backend&backend,const fs::path&root) {
@@ -275,6 +355,7 @@ int main() {
     CalibrationRefresh(backend,workspace.root);
     SourceGenerations(backend);
     OrderedRunAndUnsampledEvents(backend);
+    SelectedOdometryRange(backend);
     CancelBeforeFirstFrame(backend,workspace.root);
     ImportedUnitsAndKind(backend,workspace.root);
     DatasetReadiness(workspace.root);

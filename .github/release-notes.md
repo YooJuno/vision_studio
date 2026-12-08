@@ -1,5 +1,12 @@
 Vision Studio is a native desktop app for camera perception, visual odometry, mapping and navigation experiments.
 
+### What's new in v0.1.2
+
+- Open a dataset from the bottom of the workspace. Perception shows which tools can run, applies the selected tool to the current frame, and displays the result beside the controls.
+- Build and inspect a surround view in one workspace, with calibration and projection details for all four cameras.
+- Build 3D maps from the current RGB-D or calibrated stereo recording and review the map, camera trajectory, and saved runs. The example library includes the 87-second TUM RGB-D office recording and the 64-second KITTI stereo drive.
+- Open EuRoC and TUM image files from Windows paths containing Korean and other Unicode characters.
+
 | System | Download |
 | --- | --- |
 | macOS 15+ · Apple Silicon | `macos-arm64.zip` |

@@ -12,6 +12,15 @@ import numpy as np
 C = np.array([[0.,0.,1.],[-1.,0.,0.],[0.,-1.,0.]])
 EDGES = [(0,1),(1,2),(2,3),(3,0),(4,5),(5,6),(6,7),(7,4),(0,4),(1,5),(2,6),(3,7)]
 
+def read_image(path: Path, flags=cv2.IMREAD_COLOR):
+    # Python opens the native filesystem path before OpenCV decodes the bytes.
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return cv2.imdecode(np.frombuffer(data, np.uint8), flags) if data else None
+
+
 def corners(box):
     local = np.array([[1,1,-1],[1,-1,-1],[-1,-1,-1],[-1,1,-1],
                       [1,1,1],[1,-1,1],[-1,-1,1],[-1,1,1]],float)*np.asarray(box["size"])/2
@@ -424,7 +433,7 @@ class FileSource:
             if not ok: raise ValueError(f"Cannot decode frame {i}")
             self._next_video_index=i+1
         else:
-            image=cv2.imread(str(self.paths[i]))
+            image=read_image(self.paths[i])
             if image is None: raise ValueError(f"Cannot decode {self.paths[i].name}")
         if not self.independent_images and image.shape[:2] != (getattr(self,"height",image.shape[0]),getattr(self,"width",image.shape[1])):
             raise ValueError("Camera frame size changed within the recording")
@@ -469,7 +478,7 @@ class FileSource:
         path=self.masks/(self.paths[i].stem+".png")
         if not path.is_file():
             return None,{"source":None,"kind":"ground_truth","error":"No imported semantic mask for this camera frame"}
-        mask=cv2.imread(str(path),cv2.IMREAD_UNCHANGED)
+        mask=read_image(path,cv2.IMREAD_UNCHANGED)
         if mask is None or mask.ndim!=2 or mask.shape!=(self.height,self.width):
             return None,{"source":"provided_mask_annotation","kind":"ground_truth",
                          "error":"Imported masks must be single-channel class IDs matching camera dimensions"}
@@ -516,12 +525,14 @@ def metadata(s):
 
 class VisualOdometry:
     """Ordered ORB/KLT baselines. Translation has arbitrary scale; no loop closure."""
-    def __init__(self,method,k):
+    def __init__(self,method,k,first_frame=0):
         if method not in {"orb_vo","klt_vo"}: raise ValueError("Unknown baseline")
         k=np.asarray(k,float)
         if k.shape!=(3,3) or not np.isfinite(k).all() or min(k[0,0],k[1,1])<=0:
             raise ValueError("VO requires finite calibrated pinhole intrinsics")
-        self.method,self.k,self.previous,self.index=method,k,None,-1
+        if type(first_frame) is not int or first_frame<0:
+            raise ValueError("VO start frame must be a nonnegative integer")
+        self.method,self.k,self.previous,self.index=method,k,None,first_frame-1
         self.last_timestamp_ns=None
         self.transform,self.rows,self.orb=np.eye(4),[],cv2.ORB_create(nfeatures=2200)
         self.previous_orb=None

@@ -39,23 +39,30 @@ class MemoryRange(io.BytesIO):
         return data
     def at(self,offset,count):self.seek(offset);return self.read(count)
 
+    def fetch_range(self, offset, count, *, budget):
+        budget.check(count)
+        data = bytes(self.getbuffer()[offset:offset + count])
+        budget.record(self.url, offset, count, len(data), {"status": 206, "fixture": True})
+        return data
+
 
 class SampleToolTests(unittest.TestCase):
-    def kitti(self,cache,max_skew_ns=2000,right_skew_fraction="000001000"):
+    def kitti(self,cache,max_skew_ns=2000,frame_count=2,grayscale=False):
         width,height=128,64;k=np.array([[90.,0,64.],[0,90.,32.],[0,0,1.]])
         camera_root="drive/";archive={};calibration={}
         donor=cache/"kitti_raw_0005_120"
-        for number,translation in [(2,[.02,.001,.001]),(3,[-.18,.0012,.0011])]:
+        left_camera = 0 if grayscale else 2
+        for number,translation in [(left_camera,[.02,.001,.001]),(left_camera+1,[-.18,.0012,.0011])]:
             prefix=camera_root+f"image_0{number}/"
             timestamps=[]
-            for index in range(2):
-                fraction=f"{index:01d}"+("00000000" if number==2 else right_skew_fraction[:8])
+            for index in range(frame_count):
                 # 0.1s cadence and an exact1000ns right-camera offset.
-                ns=index*100_000_000+(1000 if number==3 else 0)
-                timestamps.append(f"2011-09-26 13:04:32.{ns:09d}")
-                image=np.random.default_rng(index+number).integers(0,256,(height,width,3),np.uint8)
+                seconds, ns = divmod(index * 100_000_000 + (1000 if number > left_camera else 0), 1_000_000_000)
+                timestamps.append(f"2011-09-26 13:04:{32 + seconds:02d}.{ns:09d}")
+                shape = (height, width) if grayscale else (height, width, 3)
+                image=np.random.default_rng(index+number).integers(0,256,shape,np.uint8)
                 name=f"{prefix}data/{index:010d}.png";archive[name]=encoded(image)
-                if number==2:
+                if number==2 and not grayscale:
                     path=donor/"image_2"/f"{index:010d}.png";path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(archive[name])
             archive[prefix+"timestamps.txt"]=("\n".join(timestamps)+"\n").encode()
             calibration["P_rect_0"+str(number)]=np.c_[k,k@translation].ravel().tolist()
@@ -67,9 +74,12 @@ class SampleToolTests(unittest.TestCase):
         item={"id":"stereo_fixture","name":"KITTI stereo fixture","format":"calibrated_stereo","homepage":"https://fixture.invalid/",
             "license":"fixture","license_url":"https://fixture.invalid/license","source":{
                 "archive_url":"https://fixture.invalid/kitti.zip","archive_bytes":len(blobs["https://fixture.invalid/kitti.zip"]),
-                "archive_etag":'"fixture"',"archive_camera_root":"drive/image_02/","archive_right_camera_root":"drive/image_03/",
+                "archive_etag":'"fixture"',"archive_camera_root":f"drive/image_{left_camera:02d}/",
+                "archive_right_camera_root":f"drive/image_{left_camera+1:02d}/",
                 "calibration_archive_url":"https://fixture.invalid/calib.zip","calibration_archive_root":"calib/",
-                "frame_count":2,"max_skew_ns":max_skew_ns}}
+                "frame_count":frame_count,"max_skew_ns":max_skew_ns}}
+        if grayscale:
+            item["source"].update(camera_pair=["00", "01"], reuse_from=[])
         return item,blobs
 
     def redwood(self,cache):
@@ -112,6 +122,87 @@ class SampleToolTests(unittest.TestCase):
                 with self.assertRaisesRegex(fetch.DownloadError,"skew exceeds"):
                     fetch_kitti_stereo(item,cache,budget)
             self.assertFalse(json.loads((cache/item["id"]/"SOURCE.json").read_text())["complete"])
+
+    def test_extended_stereo_sample_coalesces_adjacent_downloads(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / "cache"
+            cache.mkdir()
+            item, blobs = self.kitti(cache, frame_count=34)
+            budget = fetch.Budget(cache / "ledger.json", 1_000_000)
+            with mock.patch("fetch_examples.HTTPRange",
+                            side_effect=lambda url, budget: MemoryRange(url, budget, blobs[url])):
+                result = fetch_kitti_stereo(item, cache, budget)
+            root = Path(result["path"])
+            source = json.loads((root / "SOURCE.json").read_text())
+            self.assertEqual(StereoSource(root).count, 34)
+            self.assertEqual(source["sampling"]["reused_left_frames"], 34)
+            self.assertEqual(source["sampling"]["reused_right_frames"], 0)
+            self.assertTrue(all(file.get("crc32") for file in source["files"]
+                                if file["path"].startswith(("image_2/", "image_3/"))))
+            archive_url = item["source"]["archive_url"]
+            image_ranges = [request for request in budget.data["requests"]
+                            if request["url"] == archive_url and request["received"] > 20_000]
+            self.assertEqual(len(image_ranges), 1)
+
+    def test_grayscale_stereo_sample_records_bounded_parallel_transfers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / "cache"
+            cache.mkdir()
+            item, blobs = self.kitti(cache, frame_count=130, grayscale=True)
+            archive_url = item["source"]["archive_url"]
+            budget = fetch.Budget(cache / "ledger.json", 3_000_000)
+            with mock.patch("fetch_examples.HTTPRange",
+                            side_effect=lambda url, budget: MemoryRange(url, budget, blobs[url])):
+                result = fetch_kitti_stereo(item, cache, budget)
+            root = Path(result["path"])
+            source = json.loads((root / "SOURCE.json").read_text())
+            manifest = json.loads((root / "stereo.json").read_text())
+            self.assertEqual(source["sampling"]["camera_pair"], ["00", "01"])
+            self.assertEqual(source["timestamps"]["observed_max_skew_ns"], 1000)
+            self.assertEqual(manifest["frames"][-1]["right"], "image_1/0000000129.png")
+            stereo = StereoSource(root)
+            self.assertEqual(stereo.count, 130)
+            image = stereo.read(129)
+            np.testing.assert_array_equal(image[:, :, 0], image[:, :, 2])
+            requests = budget.data["requests"]
+            self.assertEqual(budget.bytes_done, sum(request["received"] for request in requests))
+            large = [request for request in requests
+                     if request["url"] == archive_url and request["received"] > 100_000]
+            self.assertGreaterEqual(len(large), 2)
+
+    def test_parallel_range_error_preserves_successful_images_and_audit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / "cache"
+            cache.mkdir()
+            item, blobs = self.kitti(cache, frame_count=130, grayscale=True)
+            archive_url = item["source"]["archive_url"]
+
+            class InterruptedRange(MemoryRange):
+                def fetch_range(self, offset, count, *, budget):
+                    if self.url == archive_url and offset == 0:
+                        budget.check(count)
+                        budget.record(self.url, offset, count, 17, {"status": 206})
+                        raise OSError("Fixture range interrupted")
+                    return super().fetch_range(offset, count, budget=budget)
+
+            ledger = cache / "ledger.json"
+            budget = fetch.Budget(ledger, 3_000_000)
+            with mock.patch("fetch_examples.HTTPRange",
+                            side_effect=lambda url, budget: InterruptedRange(url, budget, blobs[url])):
+                with self.assertRaisesRegex(OSError, "Fixture range interrupted"):
+                    fetch_kitti_stereo(item, cache, budget)
+            root = cache / item["id"]
+            self.assertEqual(len(list((root / "image_1").glob("*.png"))), 130)
+            self.assertFalse(json.loads((root / "SOURCE.json").read_text())["complete"])
+            self.assertTrue(any(r["requested"] > 100_000 and r["received"] == 17
+                                for r in budget.data["requests"]))
+            budget = fetch.Budget(ledger, 3_000_000)
+            with mock.patch("fetch_examples.HTTPRange",
+                            side_effect=lambda url, budget: MemoryRange(url, budget, blobs[url])):
+                fetch_kitti_stereo(item, cache, budget)
+            source = json.loads((root / "SOURCE.json").read_text())
+            self.assertTrue(source["complete"])
+            self.assertEqual(source["sampling"]["reused_right_frames"], 130)
 
     def test_redwood_uses_column_major_intrinsics_explicit_depth_units_and_synthetic_clocks(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -1,7 +1,9 @@
 """Additional bounded samplers; fetch_examples owns locking, budget and jobs."""
 from __future__ import annotations
 import binascii
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from itertools import islice
 import json
 from pathlib import Path
 import re
@@ -18,59 +20,234 @@ def _sample_root(item,cache):
     return Path(cache)/ident
 
 
+class _CachedZipRange:
+    """Expose a bounded view for the shared size-checked ZIP extractor."""
+
+    def __init__(self, remote, start, data):
+        self.url, self.budget = remote.url, remote.budget
+        self.start, self.size = start, start + len(data)
+        self.data = data
+
+    def at(self, offset, count):
+        from fetch_examples import DownloadError
+
+        if count < 0 or offset < self.start or offset + count > self.size:
+            raise DownloadError("ZIP member exceeds its bounded download range")
+        relative = offset - self.start
+        return self.data[relative:relative + count]
+
+
+def _stereo_zip_groups(archive, pending):
+    """Join physically adjacent requested entries within a bounded HTTP range."""
+    ordered = sorted(archive.infolist(), key=lambda member: member.header_offset)
+    following = {a.header_offset: b.header_offset for a, b in zip(ordered, ordered[1:])}
+    group, start, end = [], 0, 0
+    for info, name in sorted(pending, key=lambda entry: entry[0].header_offset):
+        offset = info.header_offset
+        next_offset = following.get(offset, offset)
+        if not info.compress_size < next_offset - offset <= info.compress_size + 4096:
+            next_offset = offset
+        if group and (offset != end or next_offset == offset or next_offset - start > 8_000_000):
+            yield group, start, end
+            group = []
+        if not group:
+            start = offset
+        group.append((info, name))
+        end = next_offset
+    if group:
+        yield group, start, end
+
+
+def _reuse_stereo_file(remote, info, root, name, donors):
+    from fetch_examples import reuse_zip_member
+
+    reused = reuse_zip_member(remote, info, root, name)
+    if reused is not None:
+        return reused
+    for donor in donors:
+        if (donor / name).is_file():
+            reused = reuse_zip_member(remote, info, root, name, donor / name)
+            if reused is not None:
+                return reused
+    return None
+
+
+def _stereo_file(remote, info, root, name, donors):
+    from fetch_examples import extract_zip
+
+    reused = _reuse_stereo_file(remote, info, root, name, donors)
+    if reused is not None:
+        return reused
+    result = extract_zip(remote, info, root, name)
+    result["crc32"] = f"{info.CRC:08x}"
+    return result
+
+
+class _StereoRangeBudget:
+    """A worker's exact range allowance, provisioned by the calling thread."""
+
+    def __init__(self, operation, size):
+        self.operation, self.size = operation, size
+        self.records = []
+
+    def check(self, count):
+        from fetch_examples import DownloadError
+
+        self.checkpoint()
+        if count != self.size:
+            raise DownloadError("Incorrect provisioned stereo range size")
+
+    def checkpoint(self):
+        self.operation.checkpoint()
+
+    def emit(self, **updates):
+        pass
+
+    def record(self, *entry):
+        self.records.append(entry)
+
+
+def _prefetch_stereo_groups(remote, groups):
+    """Fetch exact ranges in bounded batches and record all bytes before retrying."""
+    pending = iter(groups)
+
+    def transfer(entry):
+        group, start, end = entry
+        if end <= start:
+            return group, remote, [], None
+        local = _StereoRangeBudget(remote.budget, end - start)
+        try:
+            data = remote.fetch_range(start, end - start, budget=local)
+            return group, _CachedZipRange(remote, start, data), local.records, None
+        except Exception as error:
+            return group, None, local.records, error
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        while batch := list(islice(pending, 12)):
+            remote.budget.check(sum(end - start for _, start, end in batch))
+            first_group, _, _ = batch[0]
+            remote.budget.emit(phase="downloading", current_file=first_group[0][1],
+                               message="Downloading time-checked stereo images")
+            results = list(pool.map(transfer, batch))
+            for _, _, records, _ in results:
+                for record in records:
+                    remote.budget.record(*record)
+                remote.budget.emit()
+            first_error = None
+            for group, source, _, error in results:
+                if error is None:
+                    yield group, source
+                elif first_error is None:
+                    first_error = error
+            if first_error is not None:
+                raise first_error
+
+
+def _fetch_stereo_images(remote, archive, root, stems, streams, donors, *, grayscale):
+    from fetch_examples import DownloadError, decoded_image, extract_zip
+
+    files, pending, shape = [], [], None
+    budget = remote.budget
+    total = len(stems) * 2
+
+    def record_image(result):
+        nonlocal shape
+        name = result["path"]
+        image = decoded_image(root / name)
+        if image.dtype != np.uint8 or (image.ndim != 2 if grayscale else
+                                      image.ndim != 3 or image.shape[2] != 3):
+            expected = "grayscale8" if grayscale else "BGR8"
+            raise DownloadError(f"KITTI camera image is not {expected}")
+        if shape is None:
+            shape = image.shape[:2]
+        if image.shape[:2] != shape:
+            raise DownloadError("Stereo camera image dimensions differ")
+        files.append(result)
+        budget.emit(files_done=len(files), current_file=name)
+
+    budget.emit(phase="downloading", files_done=0, files_total=total,
+                message="Checking local stereo images")
+    for stem in stems:
+        for _, folder, prefix in streams:
+            budget.checkpoint()
+            name = f"{folder}/{stem}.png"
+            info = archive.getinfo(prefix + f"data/{stem}.png")
+            existing = _reuse_stereo_file(remote, info, root, name, donors)
+            if existing is None:
+                pending.append((info, name))
+            else:
+                record_image(existing)
+
+    groups = _stereo_zip_groups(archive, pending)
+    if len(pending) > 256:
+        sources = _prefetch_stereo_groups(remote, groups)
+    else:
+        sources = ((group, _CachedZipRange(remote, start, remote.at(start, end - start))
+                    if len(group) > 1 else remote) for group, start, end in groups)
+    for group, source in sources:
+        budget.emit(current_file=group[0][1], message="Downloading time-checked stereo images")
+        for info, name in group:
+            result = extract_zip(source, info, root, name)
+            result["crc32"] = f"{info.CRC:08x}"
+            record_image(result)
+    return files, shape
+
+
 def fetch_kitti_stereo(item,cache,budget):
-    from fetch_examples import (HTTPRange,kitti_member,write_file,json_file,verified_existing,
-        mark_incomplete,DownloadError,parse_calibration,kitti_timestamp_ns,decoded_image)
+    from fetch_examples import (HTTPRange,write_file,json_file,verified_existing,
+        mark_incomplete,DownloadError,parse_calibration,kitti_timestamp_ns)
     cache=Path(cache);root=_sample_root(item,cache)
     if verified_existing(root,budget):return {"dataset":item["id"],"path":str(root),"cached":True}
     mark_incomplete(item,root);settings=item["source"]
     count=settings.get("frame_count",16);start=settings.get("start_frame",0)
-    if not isinstance(count,int) or isinstance(count,bool) or not 2<=count<=32 or not isinstance(start,int) or isinstance(start,bool) or start<0:
-        raise DownloadError("KITTI stereo sampler supports2..32 consecutive pairs")
+    if type(count) is not int or not 2 <= count <= 1000 or type(start) is not int or start < 0:
+        raise DownloadError("KITTI stereo sampler requires 2 to 1000 consecutive pairs starting at a nonnegative frame")
     max_skew=settings.get("max_skew_ns",5_000_000)
     if not isinstance(max_skew,int) or isinstance(max_skew,bool) or max_skew<0:raise DownloadError("Invalid stereo skew limit")
     stems=[f"{index:010d}" for index in range(start,start+count)]
-    left_prefix=settings["archive_camera_root"];right_prefix=settings["archive_right_camera_root"]
-    if not left_prefix.endswith("image_02/") or not right_prefix.endswith("image_03/"):
-        raise DownloadError("This sampler requires original KITTI camera02/03 streams")
+    camera_ids = tuple(settings.get("camera_pair", ("02", "03")))
+    if camera_ids not in (("00", "01"), ("02", "03")):
+        raise DownloadError("KITTI stereo requires an original 00/01 or 02/03 camera pair")
+    grayscale = camera_ids == ("00", "01")
+    prefixes = (settings["archive_camera_root"], settings["archive_right_camera_root"])
+    if any(not prefix.endswith(f"image_{camera}/") for camera, prefix in zip(camera_ids, prefixes)):
+        raise DownloadError("KITTI stereo camera paths do not match the selected camera pair")
+    streams = [(camera, f"image_{int(camera)}", prefix) for camera, prefix in zip(camera_ids, prefixes)]
+    left_folder, right_folder = (folder for _, folder, _ in streams)
     budget.emit(phase="metadata",files_done=0,files_total=count*2,message="Reading KITTI stereo archive index")
     remote=HTTPRange(settings["archive_url"],budget)
     if remote.size!=settings.get("archive_bytes",remote.size) or remote.etag!=settings.get("archive_etag",remote.etag):
         raise DownloadError("KITTI archive identity differs from the pinned source")
-    donors=[cache/"kitti_raw_0005_120",STATE_ROOT/".cache/examples/kitti_raw_0005_120",cache/"kitti_raw_0005"]
-    def donor(name):return next((folder/name for folder in donors if (folder/name).is_file()),None)
+    donor_ids = settings.get("reuse_from", ("kitti_raw_0005_120", "kitti_raw_0005"))
+    donor_caches = (cache, STATE_ROOT / ".cache" / "examples")
+    donors = tuple(dict.fromkeys(_sample_root({"id": ident}, base)
+                                  for ident in donor_ids for base in donor_caches))
     files=[]
     with zipfile.ZipFile(remote) as archive:
-        for camera,prefix in [("02",left_prefix),("03",right_prefix)]:
+        for camera, _, prefix in streams:
             name=f"source/image_{camera}_timestamps.txt"
-            files.append(kitti_member(remote,archive,prefix+"timestamps.txt",root,name,donor(name)))
+            info = archive.getinfo(prefix + "timestamps.txt")
+            files.append(_stereo_file(remote, info, root, name, donors))
         cal_remote=HTTPRange(settings["calibration_archive_url"],budget)
+        if (cal_remote.size != settings.get("calibration_archive_bytes", cal_remote.size)
+                or cal_remote.etag != settings.get("calibration_archive_etag", cal_remote.etag)):
+            raise DownloadError("KITTI calibration archive identity differs from the pinned source")
         with zipfile.ZipFile(cal_remote) as calibration_archive:
             name="source/calib_cam_to_cam.txt"
-            files.append(kitti_member(cal_remote,calibration_archive,
-                settings["calibration_archive_root"]+"calib_cam_to_cam.txt",root,name,donor(name)))
-        full=[(root/f"source/image_{camera}_timestamps.txt").read_text().splitlines() for camera in ["02","03"]]
+            info = calibration_archive.getinfo(settings["calibration_archive_root"] + "calib_cam_to_cam.txt")
+            files.append(_stereo_file(cal_remote, info, root, name, donors))
+        full=[(root/f"source/image_{camera}_timestamps.txt").read_text().splitlines() for camera in camera_ids]
         if any(len(values)<start+count for values in full):raise DownloadError("Camera timestamps do not cover requested stereo frames")
         original=[values[start:start+count] for values in full]
         stamps=[[kitti_timestamp_ns(value) for value in values] for values in original]
         if any(any(b<=a for a,b in zip(values,values[1:])) for values in stamps):raise DownloadError("Stereo camera clocks must increase")
         skews=[b-a for a,b in zip(*stamps)]
         if any(abs(value)>max_skew for value in skews):raise DownloadError("Measured stereo timestamp skew exceeds the configured limit")
-        shape=None
-        for index,stem in enumerate(stems):
-            for camera,folder,prefix in [("02","image_2",left_prefix),("03","image_3",right_prefix)]:
-                budget.checkpoint();name=folder+"/"+stem+".png"
-                budget.emit(phase="downloading",files_done=index*2+(camera=="03"),files_total=count*2,
-                            current_file=name,message="Preparing time-checked stereo pair")
-                files.append(kitti_member(remote,archive,prefix+"data/"+stem+".png",root,name,donor(name)))
-                image=decoded_image(root/name)
-                if image.ndim!=3 or image.shape[2]!=3:raise DownloadError("KITTI color camera image is not BGR8")
-                if shape is None:shape=image.shape[:2]
-                if image.shape[:2]!=shape:raise DownloadError("Stereo camera image dimensions differ")
-            budget.emit(files_done=(index+1)*2)
+        images, shape = _fetch_stereo_images(remote, archive, root, stems, streams, donors, grayscale=grayscale)
+        files.extend(images)
     height,width=shape;values=parse_calibration(root/"source/calib_cam_to_cam.txt")
     cameras={};translations=[]
-    for label,camera in [("left","02"),("right","03")]:
+    for label,camera in zip(("left", "right"), camera_ids):
         if len(values.get("P_rect_"+camera,[]))!=12 or values.get("S_rect_"+camera)!=[float(width),float(height)]:
             raise DownloadError("Original rectified KITTI projection/resolution is missing or inconsistent")
         projection=np.asarray(values["P_rect_"+camera],float).reshape(3,4);k=projection[:,:3]
@@ -90,14 +267,15 @@ def fetch_kitti_stereo(item,cache,budget):
         flags=cv2.CALIB_ZERO_DISPARITY,alpha=0)
     if not all(np.isfinite(matrix).all() for matrix in [r1,r2,p1,p2,q]) or abs(p2[1,3])>1e-7 or p2[0,3]>=0:
         raise DownloadError("KITTI source could not produce strict positive-disparity horizontal rectification")
-    frames=[{"left":"image_2/"+stem+".png","right":"image_3/"+stem+".png",
+    frames=[{"left":f"{left_folder}/{stem}.png","right":f"{right_folder}/{stem}.png",
              "left_timestamp_ns":stamps[0][index],"right_timestamp_ns":stamps[1][index]} for index,stem in enumerate(stems)]
     stereo={"schema_version":1,"type":"stereo","input_rectified":True,"consecutive_frames":True,"cameras":cameras,
         "extrinsics":{"R_right_left":np.eye(3).tolist(),"T_right_left_m":translation.tolist(),"units":"meters",
-            "source":"R=I; T=inv(K3)P3[:,3]-inv(K2)P2[:,3] for original parallel rectified KITTI cameras",
-            "original_t2":translations[0].tolist(),"original_t3":translations[1].tolist()},
+            "source":"R=I; T=inv(K_right)P_right[:,3]-inv(K_left)P_left[:,3] for original parallel rectified KITTI cameras",
+            f"original_t{int(camera_ids[0])}":translations[0].tolist(),
+            f"original_t{int(camera_ids[1])}":translations[1].tolist()},
         "timing":{"clock_id":"kitti_recorded_calendar_timezone_unspecified","shared_clock":True,"synthetic":False,
-            "max_skew_ns":max_skew,"source":"Original same-drive camera02/03 calendar clocks; no UTC offset assigned"},"frames":frames}
+            "max_skew_ns":max_skew,"source":f"Original same-drive camera{'/'.join(camera_ids)} calendar clocks; no UTC offset assigned"},"frames":frames}
     files.append(json_file(root,"stereo.json",stereo,replace=True))
     files.append(write_file(root,"timestamps_ns.txt",("\n".join(map(str,stamps[0]))+"\n").encode(),replace=True))
     source={"schema_version":1,"complete":True,"dataset":item["name"],"dataset_format":"calibrated_stereo",
@@ -107,8 +285,10 @@ def fetch_kitti_stereo(item,cache,budget):
         "stems":stems,"timestamps":{"selected_original_left":original[0],"selected_original_right":original[1],
             "left_ns":stamps[0],"right_ns":stamps[1],"skew_ns":skews,"observed_max_skew_ns":max(map(abs,skews)),
             "max_skew_ns":max_skew,"basis":"Original recorded Gregorian wall-clock, timezone unspecified"},
-        "sampling":{"archive_url":remote.url,"full_archive_downloaded":False,
-                    "reused_left_frames":sum(bool(file.get("reused_local_file")) and file["path"].startswith("image_2/") for file in files),
+        "sampling":{"archive_url":remote.url,"archive_bytes":remote.size,"archive_etag":remote.etag,
+                    "full_archive_downloaded":False,"start_frame":start,"camera_pair":list(camera_ids),
+                    "reused_left_frames":sum(bool(file.get("reused_local_file")) and file["path"].startswith(left_folder+"/") for file in files),
+                    "reused_right_frames":sum(bool(file.get("reused_local_file")) and file["path"].startswith(right_folder+"/") for file in files),
                     "last_operation_body_bytes":budget.bytes_done},
         "annotations":"No ego pose, object labels, semantic masks, IMU or LiDAR payload. Original sensor calibration is provenance, not supplied sensor data.",
         "files":files,"publication":"Local ignored cache only; original dataset pixels are not committed or redistributed."}

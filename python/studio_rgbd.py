@@ -62,12 +62,16 @@ def _member(root, text):
 class RgbdSource:
     def __init__(self, path):
         path = Path(path).expanduser().resolve()
+        self.input_path = path
         self.path = path / "rgbd.json" if path.is_dir() else path
         self.root = self.path.parent
         self.manifest = json.loads(self.path.read_text(encoding="utf-8"))
         m = self.manifest
         if m.get("schema_version") != 1 or m.get("type") != "rgbd":
             raise ValueError("Expected schema_version 1 type rgbd manifest")
+        self.mapping_options = m.get("mapping_options", {})
+        if not isinstance(self.mapping_options, dict) or self.mapping_options.keys() - {"orb_features"}:
+            raise ValueError("RGB-D manifest mapping_options supports only orb_features")
         if m.get("units", "meters") != "meters":
             raise ValueError("RGB-D mapping cannot use arbitrary-scale or nonmetric geometry")
         self.camera = m.get("camera", {})
@@ -196,7 +200,9 @@ def _matches(first, second, ratio=.75):
     return list(unique.values())
 
 
-DEFAULT_OPTIONS = {"max_frames": 100, "max_points": 20000, "voxel_size_m": .05, "depth_stride": 4,
+MAX_MAPPING_FRAMES = 10000
+
+DEFAULT_OPTIONS = {"first_frame": 0, "max_frames": 100, "max_points": 20000, "voxel_size_m": .05, "depth_stride": 4,
                    "min_depth_m": .15, "max_depth_m": 6., "orb_features": 1800, "min_inliers": 15,
                    "reprojection_px": 3., "max_translation_m": 1.5, "max_rotation_deg": 45.,
                    "max_landmarks": 3000, "landmark_voxel_m": .08, "ray_stride": 8, "max_rays": 20000,
@@ -205,16 +211,27 @@ DEFAULT_OPTIONS = {"max_frames": 100, "max_points": 20000, "voxel_size_m": .05, 
 
 class RgbdMappingSession:
     def __init__(self, path, options=None):
-        self.source = RgbdSource(path)
+        path = Path(path).expanduser().resolve()
+        stereo = path.name == "stereo.json" or (path.is_dir() and (path / "stereo.json").is_file())
+        if stereo:
+            from studio_extra_sources import StereoMappingSource
+            self.source = StereoMappingSource(path)
+            self.algorithm = "stereo_sgbm_orb_pnp"
+            sensor_options = {"min_depth_m": 1.5, "max_depth_m": 40., "max_translation_m": 3.,
+                              "voxel_size_m": .15, "landmark_voxel_m": .15}
+        else:
+            self.source = RgbdSource(path)
+            self.algorithm = "rgbd_orb_pnp"
+            sensor_options = self.source.mapping_options
         options = {} if options is None else dict(options)
         if options.keys() - DEFAULT_OPTIONS.keys():
             raise ValueError("Unknown RGB-D mapping options: " + ", ".join(sorted(options.keys() - DEFAULT_OPTIONS.keys())))
-        self.options = {**DEFAULT_OPTIONS, **options}
+        self.options = {**DEFAULT_OPTIONS, **sensor_options, **options}
         o = self.options
         if not isinstance(o["grid"], dict) or o["grid"].keys() - {"resolution_m", "floor_z_m", "min_obstacle_height_m",
                 "max_obstacle_height_m", "floor_tolerance_m", "max_range_m", "padding_m", "max_cells", "max_rays"}:
             raise ValueError("Unknown occupancy options; frame/units/gravity come from the source contract")
-        for key, maximum in {"max_frames": 10000, "max_points": 200000, "orb_features": 10000,
+        for key, maximum in {"max_frames": MAX_MAPPING_FRAMES, "max_points": 200000, "orb_features": 10000,
                              "max_landmarks": 20000, "max_rays": 200000, "depth_stride": 64, "ray_stride": 128,
                              "min_inliers": 1000}.items():
             if not isinstance(o[key], int) or isinstance(o[key], bool) or not 1 <= o[key] <= maximum:
@@ -222,9 +239,24 @@ class RgbdMappingSession:
         if not np.isfinite([o[k] for k in ("min_depth_m", "max_depth_m", "reprojection_px", "max_translation_m", "max_rotation_deg", "landmark_voxel_m")]).all() or \
                 not 0 < o["min_depth_m"] < o["max_depth_m"] or min(o["reprojection_px"], o["max_translation_m"], o["max_rotation_deg"], o["landmark_voxel_m"]) <= 0 or o["min_inliers"] < 6:
             raise ValueError("Invalid metric RGB-D depth/motion/inlier options")
-        self.cloud = VoxelCloud(o["voxel_size_m"], o["max_points"])
+        self.first_frame = o["first_frame"]
+        if type(self.first_frame) is not int or not 0 <= self.first_frame < self.source.count:
+            raise ValueError("RGB-D mapping start frame is outside the source")
+        self.last_frame = min(self.first_frame + o["max_frames"], self.source.count) - 1
+        preserve_coverage = self.last_frame - self.first_frame + 1 > 500
+        self.cloud = VoxelCloud(o["voxel_size_m"], o["max_points"], preserve_coverage=preserve_coverage)
         self.orb = cv2.ORB_create(nfeatures=o["orb_features"])
-        self.world_optical = self.source.initial_flu @ OPTICAL_TO_FLU
+        if self.first_frame == 0:
+            self.frame_id = self.source.world["frame_id"]
+            self.gravity_aligned = self.source.world["gravity_aligned"]
+            self.floor_z_m = self.source.world.get("floor_z_m")
+            self.world_optical = self.source.initial_flu @ OPTICAL_TO_FLU
+        else:
+            # The manifest alignment is for camera 0. A subrange begins in its own local camera frame.
+            self.frame_id = f"camera{self.first_frame}_flu"
+            self.gravity_aligned = False
+            self.floor_z_m = None
+            self.world_optical = OPTICAL_TO_FLU.copy()
         self.reference = None
         self.poses = []
         self.landmarks = OrderedDict()
@@ -250,10 +282,16 @@ class RgbdMappingSession:
         colors = image[y.ravel()[keep], x.ravel()[keep], ::-1]
         return points @ self.world_optical[:3, :3].T + self.world_optical[:3, 3], colors
 
+    @property
+    def next_frame(self):
+        index = self.first_frame + len(self.poses)
+        return index if index <= self.last_frame else None
+
     def step(self, index=None):
-        index = len(self.poses) if index is None else index
-        if index != len(self.poses) or index >= min(self.options["max_frames"], self.source.count):
-            raise ValueError("RGB-D mapping requires every frame in order within its configured limit")
+        expected = self.next_frame
+        index = expected if index is None else index
+        if expected is None or index != expected:
+            raise ValueError("RGB-D mapping requires every frame in order within its selected range")
         started = time.perf_counter()
         image, depth, stamp, depth_stamp = self.source.read(index)
         uv, descriptors = self._features(image)
@@ -309,20 +347,24 @@ class RgbdMappingSession:
 
     def view(self, include_grid=False):
         source = self.source.info()
-        result = {"schema_version": 1, "algorithm": "rgbd_orb_pnp", "kind": "rgbd_odometry_point_mapping",
-                  "units": "meters", "frame_id": self.source.world["frame_id"],
-                  "gravity_aligned": self.source.world["gravity_aligned"], "loop_closure": False,
+        cloud = self.cloud.view()
+        result = {"schema_version": 1, "algorithm": self.algorithm, "kind": "rgbd_odometry_point_mapping",
+                  "units": "meters", "frame_id": self.frame_id,
+                  "gravity_aligned": self.gravity_aligned, "loop_closure": False,
                   "relocalization": False, "automatic_relocalization": False, "global_localization_helper": True,
-                  "source": source, "poses": list(self.poses), "processed_frames": len(self.poses),
-                  "accepted_poses": sum(row["pose_valid"] for row in self.poses), "cloud": self.cloud.view(),
+                  "source": source, "source_path": str(self.source.input_path),
+                  "first_frame": self.first_frame, "last_frame": self.last_frame, "next_frame": self.next_frame,
+                  "poses": list(self.poses), "processed_frames": len(self.poses),
+                  "accepted_poses": sum(row["pose_valid"] for row in self.poses), "cloud": cloud,
+                  "cloud_retention": cloud["retention"], "cloud_voxel_size_m": cloud["voxel_size_m"],
                   "landmarks": {"points": [p.tolist() for p, _ in self.landmarks.values()],
                                 "descriptors": [d.tolist() for _, d in self.landmarks.values()],
                                 "descriptor": "ORB32", "max_points": self.options["max_landmarks"]},
                   "grid": None, "exports": dict(self.exports), "options": self.options,
-                  "limitations": "Incremental RGB-D VO and bounded local point map; no loop closure, bundle adjustment or dynamic-object filtering"}
+                  "limitations": "Incremental camera odometry and bounded local point map; no loop closure, bundle adjustment or dynamic-object filtering"}
         if include_grid:
             try:
-                grid_options = {"floor_z_m": self.source.world.get("floor_z_m"), **self.options["grid"]}
+                grid_options = {"floor_z_m": self.floor_z_m, **self.options["grid"]}
                 result["grid"] = build_occupancy(self.scans, units="meters", frame_id=result["frame_id"],
                         gravity_aligned=result["gravity_aligned"], **grid_options)
             except ValueError as error:
@@ -364,7 +406,8 @@ class RgbdMappingSession:
 
 def run_rgbd_mapping(path, options=None, output_dir=None):
     session = RgbdMappingSession(path, options)
-    for _ in range(min(session.options["max_frames"], session.source.count)): session.step()
+    while session.next_frame is not None:
+        session.step()
     if output_dir is not None: session.export(output_dir, session.options["include_grid"])
     return session.view(session.options["include_grid"])
 

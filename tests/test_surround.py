@@ -69,6 +69,11 @@ class SurroundTests(unittest.TestCase):
         self.assertFalse(info["vo_supported"])
         self.assertIsNone(info["K"])
         self.assertEqual(info["units"],"pixels")
+        self.assertEqual(info["surround"]["vehicle_rect"],data["canvas"]["vehicle_rect"])
+        camera_info=info["camera_calibration"]["cameras"]["front"]
+        front=data["cameras"][0]
+        self.assertEqual(camera_info["rotation_deg"],front.get("rotation_deg",0))
+        self.assertEqual(camera_info["project_matrix"],front["calibration"]["project_matrix"])
         self.assertEqual(wrapped.timestamp_ns(1),data["frames"][1]["timestamps_ns"]["front"])
         self.assertAlmostEqual(wrapped.time(1),.050000003,places=12)
         _,detail=wrapped.surround_frame(1)
@@ -136,7 +141,9 @@ class SurroundTests(unittest.TestCase):
 
     def test_changed_resolution_and_incomplete_manifests_do_not_fall_back(self):
         data=make_fixture(self.root)
-        cv2.imwrite(str(self.root/data["frames"][0]["images"]["front"]),np.zeros((12,16,3),np.uint8))
+        ok, encoded=cv2.imencode(".png",np.zeros((12,16,3),np.uint8))
+        self.assertTrue(ok)
+        (self.root/data["frames"][0]["images"]["front"]).write_bytes(encoded.tobytes())
         with self.assertRaisesRegex(ValueError,"resolution"):
             SurroundSource(self.root).frame(0)
         (self.root/"surround.json").unlink()

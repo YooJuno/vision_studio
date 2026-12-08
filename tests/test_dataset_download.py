@@ -101,6 +101,25 @@ class DatasetDownloadTests(unittest.TestCase):
             remote.at(4, 1)
         self.assertEqual(len(server.responses), calls)
 
+    def test_windows_ledger_retries_temporary_sharing_denial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = Path(directory) / "ledger.json"
+            budget = Budget(ledger, 100)
+            original_replace = Path.replace
+            calls = []
+
+            def replace_once_denied(path, target):
+                calls.append(path)
+                if len(calls) == 1:
+                    raise PermissionError("Windows reader holds the ledger")
+                return original_replace(path, target)
+
+            with patch.object(sys, "platform", "win32"), patch.object(Path, "replace", replace_once_denied):
+                budget.record("https://example.invalid/sample.zip", 0, 3, 3, {"status": 206})
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(json.loads(ledger.read_text())["body_bytes"], 3)
+            self.assertFalse(ledger.with_suffix(".tmp").exists())
+
     def test_progress_cancellation_counts_received_chunk_and_releases_lock(self):
         events=[]
         state={"cancel":False}

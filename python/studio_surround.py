@@ -99,6 +99,7 @@ class GroundCamera:
         self.new_k[1, 1] *= scale[1]
         self.new_k[:2, 2] += shift
         h = matrix(data["project_matrix"], (3, 3), "project_matrix")
+        self.project_matrix = h.copy()
         magnitude = np.max(np.abs(h))
         if magnitude > 0:
             h = h / magnitude
@@ -113,6 +114,7 @@ class GroundCamera:
         rotation = entry.get("rotation_deg", 0)
         if rotation not in {0, 90, 180, 270} or isinstance(rotation, bool):
             raise ValueError("AVM rotation must be 0,90,180,270 clockwise degrees")
+        self.rotation_deg = rotation
         pw, ph = (self.h, self.w) if rotation in {90, 270} else (self.w, self.h)
         rotate = {0: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
                   90: [[0, -1, ph-1], [1, 0, 0], [0, 0, 1]],
@@ -266,6 +268,7 @@ class SurroundSource:
                 "K": None, "units": "pixels", "metric_scale_available": False,
                 "cameras": {name: {"model": camera.model, "K": camera.k.tolist(), "D": camera.d.tolist(),
                     "rectified_K": camera.new_k.tolist(), "resolution": list(camera.size),
+                    "project_matrix": camera.project_matrix.tolist(), "rotation_deg": camera.rotation_deg,
                     "homography": camera.homography.tolist(), "roi": [camera.x, camera.y, camera.w, camera.h]}
                     for name, camera in self.cameras.items()}}
 
@@ -273,6 +276,7 @@ class SurroundSource:
         return {"units": "pixels", "box_units": None, "camera_frame": "avm_canvas", "intrinsics_calibrated": False,
                 "geometry_source": "calibrated_ground_plane_projection", "camera_count": 4,
                 "surround": {"cameras": list(CAMERAS), "canvas_size": list(self.canvas), "canvas_units": "pixels",
+                    "vehicle_rect": self.vehicle,
                     "ground_plane_assumption": True, "metric_scale_available": False,
                     "synchronization_verified": self.timestamps_recorded, "clock_domain": self.clock_domain,
                     "max_skew_ns": self.max_skew_ns, "modes": list(MODES), "map_setup_ms": self.setup_ms},

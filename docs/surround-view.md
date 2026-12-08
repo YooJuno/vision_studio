@@ -6,10 +6,12 @@
 
 ## 앱에서 실행
 
-1. **Surround view → Choose AVM example in Datasets**를 누른다.
-2. **Four-camera AVM — real fisheye calibration example**을 다운로드한다.
-3. 검증 후 열면 Surround view 탭으로 전환한다. 완료 캐시는 hash 검사 후 재사용한다.
-4. Feather, exposure gains, hard seams, coverage, rectified inputs 중에서 선택한다.
+1. **Camera Viewer → Surround View**에서 **Try surround example**을 누릅니다. 처음 받는 예제는 다운로드가 끝나면 열어 자동으로 합성합니다.
+2. 다른 입력은 하단 **Dataset**에서 선택합니다. 호환되는 입력이 열리면 카메라 수와 그룹 수가 표시됩니다.
+3. 합성 방식을 바꾸거나 **Rebuild surround view**를 눌러 같은 화면에서 현재 그룹의 조감 영상을 확인합니다. 그룹이 여럿이면 하단 탐색 막대로 이동합니다.
+4. **Calibration**을 열어 카메라별 투영 영역, 내부 파라미터, 왜곡과 바닥 투영 행렬을 확인합니다. **Details**에서는 처리 정보와 영상 크기를 확인하거나 데이터셋을 다시 읽을 수 있습니다.
+
+보정된 외부 녹화는 데이터셋 창의 **Import → Open file**에서 `surround.json`을 선택하거나 **Import → Open folder**에서 파일이 든 폴더를 엽니다.
 
 ```sh
 # 앱의 다운로드·검증·자동 열기

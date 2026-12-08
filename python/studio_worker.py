@@ -124,13 +124,14 @@ class Engine:
             return self.workbench.handle(r)
         if op in {"demo","open"}:
             new=DemoSource(r.get("scenario","drive")) if op=="demo" else FileSource(r["path"])
+            source_metadata=metadata(new)
             if self.source is not None and hasattr(self.source,"close"): self.source.close()
             self.source,self.vo=new,None
             self.adas.reset()
             self.tracker.reset()
             self.last_evaluated_index=None
             self.clear_cache()
-            return {"source":metadata(new)},None
+            return {"source":source_metadata},None
         if op=="import_tum":
             units=r.get("units","arbitrary")
             if units not in {"meters","arbitrary"}: raise ValueError("Unknown trajectory units")
@@ -173,7 +174,10 @@ class Engine:
                 if getattr(self.source,"independent_images",False):
                     raise ValueError("These inputs are independent samples, not an ordered temporal VO sequence")
                 raise ValueError("VO requires a supported, calibrated pinhole camera; inspect calibration metadata")
-            self.vo=VisualOdometry(r["algorithm"],self.source.k)
+            first_frame=r.get("first_frame",0)
+            if type(first_frame) is not int or not 0<=first_frame<self.source.count:
+                raise ValueError("VO start frame is outside the source")
+            self.vo=VisualOdometry(r["algorithm"],self.source.k,first_frame)
             self.adas.reset("ordered_vo_run")
             self.tracker.reset("ordered_vo_run")
             self.last_evaluated_index=None
@@ -349,7 +353,7 @@ class Engine:
                             self.deeplab_segmenter=DeepLabSegmentation()
                         mask,information=self.deeplab_segmenter.predict(image)
                 except (ValueError,OSError,cv2.error,RuntimeError,ImportError) as error:
-                    mask,information=None,{"kind":"prediction","source":model,
+                    mask,information=None,{"kind":"prediction","source":model,"model":model,
                                            "available":False,"error":str(error)}
             elif model in segmentation_models:
                 try:
