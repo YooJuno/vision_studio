@@ -10,8 +10,6 @@ namespace studio::render {
 namespace {
 using Matrix=std::array<float,16>;
 double Dot(Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
-Vec3 Cross(Vec3 a,Vec3 b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
-Vec3 Unit(Vec3 v){return Scale(v,1./std::max(1e-12,std::sqrt(Dot(v,v))));}
 Matrix Multiply(const Matrix&a,const Matrix&b) {
   Matrix c{};
   for(int col=0;col<4;++col)for(int row=0;row<4;++row)
@@ -19,17 +17,14 @@ Matrix Multiply(const Matrix&a,const Matrix&b) {
   return c;
 }
 Matrix View(const Camera& c) {
-  Vec3 eye,up{0,0,1};
-  if(c.top){eye=Add(c.target,{0,0,c.distance});up={1,0,0};}
-  else eye=Add(c.target,{-c.distance*std::cos(c.pitch)*std::cos(c.yaw),
-                        -c.distance*std::cos(c.pitch)*std::sin(c.yaw),c.distance*std::sin(c.pitch)});
-  auto f=Unit(Sub(c.target,eye)),r=Unit(Cross(f,up)),u=Cross(r,f);
+  const auto [f,r,u]=CameraBasis(c);
+  const auto eye=Sub(c.target,Scale(f,c.distance));
   return {float(r.x),float(u.x),float(-f.x),0,float(r.y),float(u.y),float(-f.y),0,
           float(r.z),float(u.z),float(-f.z),0,float(-Dot(r,eye)),float(-Dot(u,eye)),float(Dot(f,eye)),1};
 }
 Matrix Projection(const Camera&c,float aspect) {
-  if(c.top){float h=c.distance*.55f,w=h*aspect;return {1/w,0,0,0,0,1/h,0,0,0,0,-2.f/9999.9f,0,0,0,-1.00002f,1};}
-  float f=1.f/std::tan(.45f);return {f/aspect,0,0,0,0,f,0,0,0,0,-1.00002f,-1,0,0,-.200002f,0};
+  if(c.top){float h=c.distance*TopViewHalfHeightScale,w=h*aspect;return {1/w,0,0,0,0,1/h,0,0,0,0,-2.f/9999.9f,0,0,0,-1.00002f,1};}
+  float f=1.f/std::tan(CameraHalfFov);return {f/aspect,0,0,0,0,f,0,0,0,0,-1.00002f,-1,0,0,-.200002f,0};
 }
 GLuint Shader(GLenum type,const char*source) {
   GLuint id=glCreateShader(type);glShaderSource(id,1,&source,nullptr);glCompileShader(id);

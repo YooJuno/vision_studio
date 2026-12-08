@@ -876,6 +876,40 @@ void CameraPanel(Ui&u,const Snapshot&s) {
   }
   if(perception)ImGui::TreePop();
 }
+
+void DrawSceneViewport(Renderer& renderer,const Scene& scene,Camera& camera,ImVec2 area,float minimum_distance) {
+  if(area.x<=0||area.y<=0)return;
+  const auto origin=ImGui::GetCursorScreenPos();
+  ImGui::InvisibleButton("##SceneViewport",area,ImGuiButtonFlags_MouseButtonLeft|
+    ImGuiButtonFlags_MouseButtonRight|ImGuiButtonFlags_MouseButtonMiddle);
+  ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+  const auto& input=ImGui::GetIO();
+  if(ImGui::IsItemActive()) {
+    const bool left=ImGui::IsMouseDragging(ImGuiMouseButton_Left,0.f);
+    const bool pan=ImGui::IsMouseDragging(ImGuiMouseButton_Right,0.f)||
+      ImGui::IsMouseDragging(ImGuiMouseButton_Middle,0.f)||(left&&(camera.top||input.KeyShift));
+    if(pan) {
+      PanCamera(camera,input.MouseDelta.x,input.MouseDelta.y,area.y);
+      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    } else if(left) {
+      camera.yaw-=input.MouseDelta.x*.006f;
+      camera.pitch=std::clamp(camera.pitch+input.MouseDelta.y*.006f,.08f,1.5f);
+    }
+  }
+  if(ImGui::IsItemHovered()&&input.MouseWheel!=0)
+    camera.distance=std::clamp(camera.distance*std::pow(.9f,input.MouseWheel),minimum_distance,2000.f);
+  if(!ImGui::IsItemVisible())return;
+  const auto texture=renderer.Draw(scene,camera,int(area.x*input.DisplayFramebufferScale.x),
+                                    int(area.y*input.DisplayFramebufferScale.y));
+  ImGui::GetWindowDrawList()->AddImage(ImTextureID(texture.handle),origin,
+    {origin.x+area.x,origin.y+area.y},{0,1},{1,0});
+}
+
+void SceneViewportHelp(const Camera& camera) {
+  Muted(camera.top?"Left or right drag to pan  |  Wheel to zoom":
+    "Left drag to orbit  |  Right drag to pan  |  Wheel to zoom");
+}
+
 void ScenePanel(Ui&u,const Snapshot&s,Renderer&renderer) {
   const bool odometry=u.page==1;
   Text(odometry?"3D TRAJECTORIES  /  SLAM & ODOMETRY":"3D ENVIRONMENT  /  CAMERA FLU");
@@ -896,25 +930,13 @@ void ScenePanel(Ui&u,const Snapshot&s,Renderer&renderer) {
   ImGui::SameLine();
   if(ImGui::Button("Fit view"))fit();
   if(odometry){ImGui::SameLine();if(ImGui::Checkbox("Metric trajectories",&u.metric))fit();}
-  Muted("Left drag: orbit  |  right drag: pan  |  wheel: zoom");
+  SceneViewportHelp(camera);
   auto area=ImGui::GetContentRegionAvail();area.y=std::max(120.f,area.y-(odometry?106.f:36.f));
-  const auto io=ImGui::GetIO();
   if(u.built!=s.scene_revision||u.built_page!=u.page||u.built_tracking!=u.tracking||u.built_landmarks!=u.landmarks||u.built_metric!=u.metric) {
     u.scene=odometry?Odometry(s,u.metric,++u.mesh_revision):Perception(s,u.tracking,u.landmarks,++u.mesh_revision);
     u.built=s.scene_revision;u.built_page=u.page;u.built_tracking=u.tracking;u.built_landmarks=u.landmarks;u.built_metric=u.metric;
   }
-  const auto texture=renderer.Draw(u.scene,camera,int(area.x*io.DisplayFramebufferScale.x),int(area.y*io.DisplayFramebufferScale.y));
-  ImGui::Image(ImTextureID(texture.handle),area,{0,1},{1,0});
-  if(ImGui::IsItemHovered()) {
-    if(ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-      camera.yaw-=io.MouseDelta.x*.006f;camera.pitch=std::clamp(camera.pitch+io.MouseDelta.y*.006f,.08f,1.5f);
-    }
-    if(ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
-      camera.target.x+=io.MouseDelta.y*camera.distance*.002;
-      camera.target.y+=io.MouseDelta.x*camera.distance*.002;
-    }
-    camera.distance=std::clamp(camera.distance*std::pow(.9f,io.MouseWheel),3.f,2000.f);
-  }
+  DrawSceneViewport(renderer,u.scene,camera,area,3.f);
   if(odometry) {
     Muted(u.metric?"Declared meters / explicit offline alignment":"Native monocular VO units / arbitrary scale");
   } else Muted(s.source.value("synthetic",false)?"Synthetic metric scene; box inputs are GT annotations.":
@@ -1526,16 +1548,8 @@ void WorkbenchPanel(Ui& u,Backend& backend,const Snapshot& s,Renderer& renderer,
     if(ImGui::Button("Fit map"))FitWorkbenchView(u);
     auto area=ImGui::GetContentRegionAvail();
     area.y=std::max(100.f,area.y-28.f);
-    const auto io=ImGui::GetIO();
-    const auto texture=renderer.Draw(u.work_scene,u.work_camera,int(area.x*io.DisplayFramebufferScale.x),
-                                      int(area.y*io.DisplayFramebufferScale.y));
-    ImGui::Image(ImTextureID(texture.handle),area,{0,1},{1,0});
-    if(ImGui::IsItemHovered()) {
-      if(ImGui::IsMouseDragging(ImGuiMouseButton_Left)){u.work_camera.yaw-=io.MouseDelta.x*.006f;u.work_camera.pitch=std::clamp(u.work_camera.pitch+io.MouseDelta.y*.006f,.08f,1.5f);}
-      if(ImGui::IsMouseDragging(ImGuiMouseButton_Right)){u.work_camera.target.x+=io.MouseDelta.x*u.work_camera.distance*.002;u.work_camera.target.y+=io.MouseDelta.y*u.work_camera.distance*.002;}
-      u.work_camera.distance=std::clamp(u.work_camera.distance*std::pow(.9f,io.MouseWheel),.3f,2000.f);
-    }
-    Muted("Drag to orbit / pan, wheel to zoom");
+    DrawSceneViewport(renderer,u.work_scene,u.work_camera,area,.3f);
+    SceneViewportHelp(u.work_camera);
   } else if(s.busy&&s.operation=="mapping")Muted("Building the point cloud and camera path...");
   else if(can_map)Muted("Select Build 3D map to see the point cloud and trajectory here.");
   ImGui::EndChild();

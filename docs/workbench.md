@@ -8,6 +8,8 @@
 2. **Build 3D map**을 누르면 기본으로 전체 프레임을 처리합니다. **Frame range**에서 **First / Last**로 구간을 정하고, **Use all**로 전체 범위를 다시 선택할 수 있습니다. 한 번에 최대 10,000프레임을 처리합니다. **Start at current**는 뷰어에 표시된 프레임을 시작점으로 씁니다. **Stop mapping**을 누르면 완료된 프레임까지의 결과를 확인할 수 있습니다.
 3. 오른쪽에서 점군과 궤적을 보고, 왼쪽 **Map result**에서 유효 자세 수와 점 개수를 확인한 뒤 **Save map and trajectory**를 누릅니다. 500프레임을 넘는 구간의 점군은 복셀 크기를 늘려 경로 초반부터 끝까지 관측한 영역을 보존합니다.
 
+3D 화면에서 왼쪽 버튼으로 회전하고, 오른쪽 버튼이나 **Shift + 왼쪽 버튼**으로 화면을 이동합니다. **Top view**에서는 왼쪽 버튼으로도 이동할 수 있습니다. 휠로 확대하고 **Fit map**으로 전체 지도를 다시 봅니다.
+
 **Camera Viewer**에서 매핑 가능한 녹화를 열었다면 하단 **Map recording**으로 같은 입력의 **3D Map**을 엽니다. 하단 **Dataset**에서 **My recordings**와 **Examples**를 검색하거나 **Import**로 새 녹화를 가져올 수 있습니다.
 
 - **RGB-D**는 Redwood 5쌍과 Fountain 키프레임 33쌍 중에서 선택할 수 있습니다. Fountain은 분수 주변을 촬영한 키프레임 묶음입니다. Redwood의 처음 네 프레임으로 지도를 만들었다면 **Test relocalization**에서 제외한 4번 프레임을 질의할 수 있습니다.

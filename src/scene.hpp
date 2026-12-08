@@ -1,6 +1,7 @@
 #pragma once
 #include "studio/types.hpp"
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -34,6 +35,25 @@ std::unique_ptr<Renderer> CreateOpenGLRenderer();
 inline Vec3 Add(Vec3 a,Vec3 b){return {a.x+b.x,a.y+b.y,a.z+b.z};}
 inline Vec3 Sub(Vec3 a,Vec3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
 inline Vec3 Scale(Vec3 a,double s){return {a.x*s,a.y*s,a.z*s};}
+
+inline constexpr float CameraHalfFov=.45f;
+inline constexpr float TopViewHalfHeightScale=.55f;
+struct CameraAxes {Vec3 forward,right,up;};
+
+inline CameraAxes CameraBasis(const Camera& camera) {
+  if(camera.top)return {{0,0,-1},{0,-1,0},{1,0,0}};
+  const double cy=std::cos(camera.yaw),sy=std::sin(camera.yaw);
+  const double cp=std::cos(camera.pitch),sp=std::sin(camera.pitch);
+  return {{cy*cp,sy*cp,-sp},{sy,-cy,0},{cy*sp,sy*sp,cp}};
+}
+
+inline void PanCamera(Camera& camera,double dx,double dy,double viewport_height) {
+  const auto [forward,right,up]=CameraBasis(camera);
+  const double half_height=camera.distance*(camera.top?TopViewHalfHeightScale:std::tan(CameraHalfFov));
+  const double units_per_pixel=2.*half_height/viewport_height;
+  camera.target=Add(camera.target,Add(Scale(right,-dx*units_per_pixel),Scale(up,dy*units_per_pixel)));
+}
+
 inline Vertex V(Vec3 p,Color c){return {float(p.x),float(p.y),float(p.z),c.r,c.g,c.b,c.a};}
 inline void Line(Scene& s,Vec3 a,Vec3 b,Color c){s.lines.push_back(V(a,c));s.lines.push_back(V(b,c));}
 inline void Triangle(Scene& s,Vec3 a,Vec3 b,Vec3 c,Color color) {
