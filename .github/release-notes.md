@@ -1,9 +1,10 @@
 Vision Studio is a native desktop app for camera perception, visual odometry, mapping and navigation experiments.
 
-### What's new in v0.1.3
+### What's new in v0.1.4
 
-- 3D maps, camera trajectories, and annotated scenes keep tracking drags that start inside the view, even when the pointer moves outside it.
-- Panning follows the screen after orbiting. In Top View, either mouse button can pan. In Perspective, use left drag to orbit or right drag or Shift + left drag to pan. Use the wheel to zoom.
+- Open **What can I run?** for the current recording's tool requirements, model setup, and links to compatible datasets.
+- Choose a tool in **Dataset → Find datasets for** to find matching examples and open the tool with the selected recording. macOS can now choose files and folders through the system picker.
+- Independent images and sparse previews keep 2D detections without creating track IDs. **3D Map** exposes relocalization and occupancy grid controls separately, with the actual pose status and grid preview.
 
 | System | Download |
 | --- | --- |

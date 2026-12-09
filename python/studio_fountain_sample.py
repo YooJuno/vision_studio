@@ -121,7 +121,7 @@ def fetch_fountain_rgbd(item, cache, budget):
                   "camera_reference": settings["camera_reference"],
                   "sequence": "Official sparse keyframes. Demo intrinsics and approximate registration.",
                   "reference_inputs": "Original reconstruction and pose log are excluded from mapping."}
-    rgbd = {"schema_version": 1, "type": "rgbd", "camera": CAMERA, "depth": DEPTH,
+    rgbd = {"schema_version": 1, "type": "rgbd", "camera": CAMERA, "depth": DEPTH, "consecutive_frames": False,
             "timing": timing, "world": {"frame_id": "camera0_flu", "gravity_aligned": False},
             "mapping_options": {"orb_features": 8000}, "provenance": provenance, "frames": frames}
     files.append(json_file(root, "rgbd.json", rgbd, replace=True))

@@ -62,5 +62,24 @@ class WorkerModelTests(unittest.TestCase):
         self.assertFalse(engine.detection_cache)
         self.assertFalse(engine.extra_models)
 
+    def test_detection_remains_available_when_frames_cannot_be_tracked(self):
+        for flags,reason in [
+            ({"independent_images":True},"independent_images"),
+            ({"consecutive_frames":False},"nonconsecutive_frames"),
+            ({"count":1},"single_frame"),
+        ]:
+            with self.subTest(reason=reason):
+                engine=self.engine()
+                engine.extra_models["nanodet"]=Detector("nanodet")
+                for name,value in flags.items():
+                    setattr(engine.source,name,value)
+                result,pixels=engine.handle({"op":"frame","index":0,"view":"detection",
+                    "model":"nanodet","tracker_2d":"kalman_iou"})
+                self.assertTrue(pixels)
+                self.assertTrue(result["detection"]["available"])
+                self.assertEqual(len(result["detections_2d"]),1)
+                self.assertNotIn("tracks_2d",result)
+                self.assertEqual(result["tracking_2d"]["reset_reason"],reason)
+
 
 if __name__=="__main__":unittest.main()

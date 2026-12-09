@@ -141,7 +141,8 @@ class StereoSource:
         self.stereo_parameters={"rectified":True,"horizontal":True,"fx":float(p1[0,0]),"baseline_m":self.baseline_m,
             "cx_left":float(p1[0,2]),"cx_right":float(p2[0,2]),"max_skew_ns":self.max_skew_ns,
             "observed_max_skew_ns":self.observed_max_skew_ns,"clock_id":self.clock_id}
-        self.vo_supported=self.count>=2 and data.get("consecutive_frames",True) is not False
+        self.consecutive_frames=data.get("consecutive_frames",True) is not False
+        self.vo_supported=self.count>=2 and self.consecutive_frames
         self.stereo_mapping_supported=self.vo_supported and self.width>=22 and self.height>=16
         self.vo_unavailable_reason="" if self.vo_supported else "Ordered monocular VO needs at least two consecutive stereo-left frames"
         self._cached_index=None;self._cached_pair=None
@@ -190,7 +191,7 @@ class StereoSource:
 
     def dataset_metadata(self):
         return {"dataset_format":self.dataset_format,"camera_view":self.camera_view,"primary_stream":"left",
-            "stereo_supported":True,"stereo_mapping_supported":self.stereo_mapping_supported,
+            "stereo_supported":self.width>=22 and self.height>=16,"stereo_mapping_supported":self.stereo_mapping_supported,
             "stereo_rectification_applied":True,"stereo":dict(self.stereo_parameters),
             "timestamp_domain":self.clock_id,"timestamp_origin_ns":self.timestamp_ns(0),
             "relative_time_origin_ns":self.timestamp_ns(0),"original_size":[self.width,self.height],

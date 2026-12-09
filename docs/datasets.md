@@ -1,4 +1,35 @@
-# 실제 샘플과 데이터셋 카탈로그
+# 기능별 데이터셋 호환성
+
+화면 하단 **What can I run?**을 열면 현재 녹화에서 가능한 기능, 추가 준비, 필요한 입력을 볼 수 있습니다. 기능부터 고르려면 **Dataset → Find datasets for**에서 선택합니다. **Examples**에서 호환 예제를 열면 선택한 도구로 이동합니다. **Tools and requirements**는 예제를 다운로드하기 전에 확인할 수 있습니다. 직접 가져온 녹화는 실제 파일과 보정값을 읽은 뒤 판정합니다.
+
+- **Ready**는 도구를 실행할 입력과 준비가 갖춰진 상태입니다. 라벨이 없는 프레임이나 매칭이 실패한 프레임에서는 결과가 비어 있을 수 있습니다.
+- **Setup needed**는 가중치 설치, 지도 생성, 격자 지도 가져오기처럼 다음 단계가 필요한 상태입니다.
+- **Unavailable**은 입력에 필요한 영상·연속성·보정·라벨이 빠진 상태입니다. **Check on open**은 아직 확인하지 않은 녹화, **On disk**는 파일이 준비된 예제에 표시합니다.
+
+![합성 주행 예제를 연 상태에서 도구별 입력과 준비 상태를 보여 주는 Vision Studio 실행 화면](images/dataset-compatibility.png)
+
+## 어떤 예제를 열면 되는지
+
+| 확인할 기능 | 먼저 열 예제 | 필요한 입력과 출력 |
+|---|---|---|
+| 2D 검출·모델 분할·영상 품질 | CamVid 또는 KITTI Raw 120 | RGB 한 장으로 가능. 검출·분할은 모델별 가중치가 필요 |
+| 2D 추적 | KITTI Raw 120 | 연속 RGB와 2D 검출 모델. 프레임을 순서대로 재생해 객체 ID 확인 |
+| 광류 | KITTI Raw 120 | 같은 카메라의 순서가 있는 두 프레임. 떨어져 촬영된 샘플에서는 결과가 불안정할 수 있음 |
+| 정답 분할 마스크 | CamVid | 제공된 픽셀 라벨 표시. 모델 분할은 별도로 선택 |
+| 정답 3D 박스 | KITTI Object 또는 **Try synthetic 3D boxes** | 이미지에 대응하는 3D 라벨과 보정으로 영상 투영·3D 표시. KITTI Object는 공식 데이터를 직접 가져올 수 있음 |
+| 스테레오 깊이 | KITTI 스테레오 16쌍 | 동기화된 좌우 영상과 `stereo.json`. 왼쪽 카메라 기준 미터 단위 깊이 |
+| 단안 카메라 궤적 | KITTI Raw 120 | 연속 RGB와 카메라 내부 파라미터. ORB·KLT 거리 단위는 임의 스케일 |
+| 미터 단위 점군과 궤적 | 실내 Redwood RGB-D 또는 주행 KITTI 스테레오 16쌍 | 순서가 있는 정합 RGB-D 또는 보정 스테레오. 더 긴 실내 예제는 TUM Freiburg 3 Long Office |
+| 재위치추정 | Redwood RGB-D | 먼저 3D 지도를 만들고 지도 랜드마크에 질의 프레임을 매칭 |
+| 2D 점유격자와 A* | **Generated grid example** | 중력 정렬과 바닥 높이가 있는 미터 단위 지도 또는 ROS 맵 YAML. Redwood와 제공된 KITTI 스테레오 예제에서는 자동 2D 격자를 만들 수 없음 |
+| 서라운드뷰 | 4카메라 AVM | 앞·뒤·좌·우 보정 영상과 `surround.json`. 바닥 평면에 합성한 영상 |
+| 앞차 출발·뒤차 접근 ADAS 규칙 | **What can I run? → ADAS events → Open ADAS demo** | 합성 3D 박스와 자차 상태를 사용한 재생 실험 |
+| 외부 3D 박스·벡터 지도·3D 점유 결과 | **Generated scene example** | SceneSnapshot JSON 가져오기와 3D 검토. 외부 모델의 출력은 SceneSnapshot으로 변환해 사용 |
+| LiDAR 교사 박스 투영 | 외부 LiDAR 검출 결과 | 교사 예측 SceneSnapshot과 시각이 맞는 카메라 보정 JSON. 검토용 2D 후보를 내보냄 |
+
+**TUM Freiburg 1 XYZ** 예제는 보정과 촬영 시각이 있는 드문드문한 RGB 샘플입니다. RGB 미리보기·검출·영상 품질·샘플 간 광류를 확인할 수 있습니다. **TUM Freiburg 3 Long Office**는 깊이 영상이 포함돼 미터 단위 지도를 만들 수 있습니다. **CamVid**의 세 이미지는 서로 독립적이라 2D 추적과 단안 궤적에서 제외합니다.
+
+## 실제 샘플과 데이터셋 카탈로그
 
 기본 주행 샘플은 **KITTI Raw camera02 연속 120프레임**입니다. 약12.292초의 실제 도로 영상으로 VO 실험을 실행할 수 있습니다. CamVid, TUM RGB, 4카메라 AVM과 매핑용 스테레오·RGB-D 예제를 앱에서 받을 수 있습니다. 원본 이미지·정답·다운로드 조각은 기본 `.cache/examples/` 또는 선택한 저장 폴더에 둡니다. 저장소에는 재현 도구·출처 및 [별도 조건을 명시한 선별 GIF](demos/README.md)를 포함합니다. 새 복제의 원본 데이터 캐시는 비어 있습니다.
 
@@ -63,7 +94,7 @@ python3 python/fetch_examples.py --dataset tum_fr3_long_office --max-bytes 15000
 
 KITTI 0005·0009 컬러 스테레오 예제는 양쪽 원본 시각과 보정을 사용합니다. 0005는 기존 camera02 파일을 검증해 재사용할 수 있습니다. 원본 P2/P3에서 작은 y/z 성분도 포함한 상대 translation을 계산한 뒤 `cv2.stereoRectify`로 수평 정합합니다. 16쌍 예제의 실제 확보 작업은 기존 파일 18개를 재사용해 14,087,093바이트를 받았습니다. metric baseline은 약 0.532719 m이며 16쌍 모두 SGBM을 실행했습니다. 검출·depth GT 정확도 평가는 수행하지 않았습니다.
 
-매핑용 KITTI 0027 예제는 2011-09-30 drive 0027의 동기화된 흑백 camera00/01의 원본 프레임 0–619를 씁니다. 원본 촬영 시각 기준으로 64.3274초이며 원본 보정값으로 미터 단위 스테레오 깊이를 계산합니다. **Mapping → 3D Map**에서 **Choose dataset** 또는 **Change dataset**을 눌러 **Examples**에서 KITTI 0027을 검색합니다. **Open example** 또는 **Download and open**으로 연 뒤 **Build 3D map**을 누릅니다.
+매핑용 KITTI 0027 예제는 2011-09-30 drive 0027의 동기화된 흑백 camera00/01의 원본 프레임 0–619를 씁니다. 원본 촬영 시각 기준으로 64.3274초이며 원본 보정값으로 미터 단위 스테레오 깊이를 계산합니다. **Dataset → Find datasets for → Metric 3D map**에서 **Examples**로 전환한 뒤 KITTI 0027을 검색합니다. **Open example** 또는 **Download and open**으로 연 뒤 **Build 3D map**을 누릅니다.
 
 Redwood는 [공식 Open3D release archive](https://github.com/isl-org/open3d_downloads/releases/download/20220301-data/SampleRedwoodRGBDImages.zip)의3,772,513바이트를 SHA256 `4f161ba04d81cbe628fc69dac20552749f1b255b0090fe51c766e5d02355937b` 및 ZIP CRC로 검사합니다. 제공된 camera JSON의 column-major intrinsic을 변환하고 등록된 optical-Z depth1000 units/m를 사용합니다. 파일명 순서 외의 capture clock이 없어100ms 간격은 명시적 synthetic ordering입니다. `odometry.log`·`trajectory.log`는 reference로만 보존하고 PLY 예제를 Studio의 복원 결과로 사용하지 않습니다. 원본 데이터 재배포 조건은 확인되지 않아 로컬 캐시에 보관합니다.
 
@@ -71,7 +102,7 @@ Fountain은 [Open3D의 공식 키프레임 예제](https://www.open3d.org/docs/l
 
 **TUM Freiburg 3 Long Office**는 사무실 환경을 촬영한 실내 RGB-D 녹화입니다. 앱에서 짝지은 2,488쌍은 원본 시각 기준 87.14초를 덮습니다. 공식 TGZ의 원본 촬영 시각으로 컬러·깊이를 시간 차이 최대 20 ms인 쌍으로 묶습니다. 원본 영상은 컬러와 깊이의 정합 및 왜곡 보정이 적용된 상태입니다. 공개된 Freiburg 3 RGB 내부 파라미터와 미터당 5,000 깊이 단위를 사용합니다. [TUM RGB-D 공식 데이터셋](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/), [TUM 파일 형식과 카메라 보정](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats)
 
-**Mapping → 3D Map**에서 **Choose dataset** 또는 **Change dataset**을 눌러 **Examples**에서 이 예제를 검색합니다. **Open example** 또는 **Download and open**으로 열고 **Build 3D map**을 실행하면 기본으로 전체 녹화를 사용합니다. 지도 복원에는 RGB-D를 사용하고 IMU 데이터는 융합하지 않습니다.
+**Dataset → Find datasets for → Metric 3D map**의 **Examples**에서 이 예제를 검색합니다. **Open example** 또는 **Download and open**으로 열고 **Build 3D map**을 실행하면 기본으로 전체 녹화를 사용합니다. 지도 복원에는 RGB-D를 사용하고 IMU 데이터는 융합하지 않습니다.
 
 폴더의 `stereo.json` 또는 `rgbd.json`을 자동 인식합니다. 기존 TUM RGB-only 부분집합에 depth가 생겼다고 표시하지 않습니다. [앱 실행과 결과 저장](workbench.md), [RGB-D 좌표·시각·floor 조건](visual-navigation.md), [stereo 어댑터](../python/studio_extra_sources.py) 및 [RGB-D 어댑터](../python/studio_rgbd.py)를 참고합니다.
 

@@ -187,6 +187,7 @@ class Workbench:
         response={"workspace":self.state,"image_bytes":0}
         pixels=None
         if image is not None:
+            self.state["preview_kind"]="grid" if self.grid is not None and action!="localize" else "frame"
             scale=min(1.,960/image.shape[1])
             if scale!=1:image=cv2.resize(image,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
             rgba=cv2.cvtColor(image,cv2.COLOR_BGR2RGBA);pixels=rgba.tobytes()

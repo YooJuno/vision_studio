@@ -2,6 +2,7 @@
 // The worker gate below only makes scheduling deterministic; data processing
 // still runs through the real Engine and its binary IPC protocol.
 #include "backend.hpp"
+#include "dataset_capabilities.hpp"
 #include "dataset_catalog.hpp"
 #include "studio_settings.hpp"
 #include <algorithm>
@@ -196,6 +197,65 @@ void DatasetReadiness(const fs::path&root) {
   Require(!studio::LocalSampleReady(root,entry),"Escaping sample manifest was accepted");
 }
 
+void DatasetCapabilities(const Json& demo) {
+  using studio::AssessFeature;
+  using studio::CapabilityStatus;
+  using studio::DatasetFeature;
+  using studio::DatasetInput;
+  using studio::ToolContext;
+  const auto synthetic=DatasetInput::FromSource(demo);
+  Require(AssessFeature(DatasetFeature::Adas,synthetic).status==CapabilityStatus::Ready&&
+          AssessFeature(DatasetFeature::BoxAnnotations,synthetic).status==CapabilityStatus::Ready,
+          "Demo metadata did not expose synthetic 3D boxes and ego state");
+
+  Json catalog=Json::array();
+  for(const auto* name:{"datasets.json","additional_datasets.json"}) {
+    std::ifstream file(fs::path(STUDIO_SOURCE_DIR)/"config"/name);
+    Json items;file>>items;
+    for(const auto& entry:items.at("datasets"))catalog.push_back(entry);
+  }
+  const auto example=[&](const char* id) {
+    const auto it=std::find_if(catalog.begin(),catalog.end(),[&](const Json& entry){
+      return studio::DatasetText(entry,"id")==id;
+    });
+    Require(it!=catalog.end(),std::string("Missing dataset catalog entry ")+id);
+    return DatasetInput::FromExample(*it);
+  };
+  const auto allows=[](DatasetFeature feature,const DatasetInput& input){
+    return AssessFeature(feature,input).accepts_dataset();
+  };
+  const auto camvid=example("camvid_samples");
+  Require(allows(DatasetFeature::MaskAnnotations,camvid)&&allows(DatasetFeature::Detection,camvid)&&
+          !allows(DatasetFeature::Tracking,camvid)&&!allows(DatasetFeature::Flow,camvid),
+          "Independent labeled images were offered to temporal tools");
+  const auto raw=example("kitti_raw_0005_120");
+  Require(allows(DatasetFeature::Trajectory,raw)&&allows(DatasetFeature::Tracking,raw)&&
+          !allows(DatasetFeature::Map3D,raw)&&!allows(DatasetFeature::BoxAnnotations,raw),
+          "Monocular KITTI inherited stereo or KITTI Object annotations");
+  const auto stereo=example("kitti_stereo_0005_16");
+  Require(allows(DatasetFeature::Stereo,stereo)&&allows(DatasetFeature::Map3D,stereo)&&
+          AssessFeature(DatasetFeature::Relocalization,stereo).status==CapabilityStatus::Setup&&
+          AssessFeature(DatasetFeature::Grid,stereo).status==CapabilityStatus::Setup,
+          "Stereo map did not distinguish the landmark and grid prerequisites");
+  const auto rgb=example("tum_fr1_xyz");
+  const auto rgbd=example("tum_fr3_long_office");
+  Require(allows(DatasetFeature::Flow,rgb)&&!allows(DatasetFeature::Tracking,rgb)&&
+          !allows(DatasetFeature::Trajectory,rgb)&&!allows(DatasetFeature::Map3D,rgb)&&
+          allows(DatasetFeature::Map3D,rgbd),"TUM RGB preview was confused with registered RGB-D");
+  const auto avm=example("surround_avm_example");
+  Require(allows(DatasetFeature::Surround,avm)&&!allows(DatasetFeature::Detection,avm)&&
+          !allows(DatasetFeature::Map3D,avm),"AVM mosaic was offered as a camera or mapping input");
+
+  const auto opened=DatasetInput::FromSource({{"count",3},{"input_path","rgbd.json"},
+    {"rgbd_mapping_supported",true},{"mapping_floor_aligned",true},{"consecutive_frames",false},
+    {"streams",{{"depth",{{"available",true}}}}}});
+  ToolContext prepared;prepared.landmark_map=prepared.occupancy_grid=true;
+  Require(opened.can_make_grid&&!opened.temporal()&&
+          AssessFeature(DatasetFeature::Grid,opened,prepared).status==CapabilityStatus::Ready&&
+          AssessFeature(DatasetFeature::Relocalization,opened,prepared).status==CapabilityStatus::Ready,
+          "Opened recording or workspace prerequisites were ignored");
+}
+
 void DatasetSettings(const fs::path&root) {
   studio::StudioSettings settings(root);
   settings.dataset_cache=root/fs::u8path(u8"datasets space 한글");
@@ -222,6 +282,9 @@ void DatasetSettings(const fs::path&root) {
   Require(loaded.recent[0].at("mapping_supported")==true&&loaded.recent[0].at("odometry_supported")==true&&
           loaded.recent[1].at("mapping_supported")==true&&loaded.recent[1].at("odometry_supported")==false,
           "Saved recording capabilities did not round-trip as booleans");
+  const auto profile=studio::SavedDatasetInput(loaded.recent[1]);
+  Require(profile.known&&profile.mapping&&profile.frames==3&&!profile.odometry,
+          "Saved recording profile did not retain verified capabilities");
   stereo["count"]=1;loaded.Remember(stereo);
   Require(loaded.recent[0].at("mapping_supported")==false&&loaded.recent[0].at("odometry_supported")==false,
           "Single-frame recording inherited sequence capabilities");
@@ -261,6 +324,8 @@ void DatasetSettings(const fs::path&root) {
           !older.recent[0].contains("mapping_supported")&&!older.recent[1].contains("mapping_supported")&&
           older.recent[1].at("format")=="calibrated_stereo"&&older.recent[2].at("path")=="legacy-bare-path",
           "Older recording entries were not retained with absent capabilities");
+  Require(!studio::SavedDatasetInput(older.recent[1]).known,
+          "Older recordings were shown as verified without checking their input");
   const auto oldest=older.recent.back();
   stereo["input_path"]=(settings.dataset_cache/"newest").u8string();older.Remember(stereo);
   Require(older.recent.size()==studio::MaxSavedRecordings&&older.recent.front().at("path")==stereo.at("input_path")&&
@@ -351,6 +416,7 @@ int main() {
     auto initial=OpenDemo(backend);
     Require(initial->index==0&&initial->pixels->size()==960*540*4,"Initial camera payload is incomplete");
     Require(initial->frame.at("boxes").size()==3,"Initial known geometry is missing");
+    DatasetCapabilities(initial->source);
     TicketCompletionAndSemanticRecovery(backend);
     CalibrationRefresh(backend,workspace.root);
     SourceGenerations(backend);

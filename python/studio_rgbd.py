@@ -84,6 +84,10 @@ class RgbdSource:
                 self.depth.get("invalid_value") != 0:
             raise ValueError("Depth must be RGB-registered optical Z, explicit positive units_per_meter, invalid value 0")
         self.timing = m.get("timing", {})
+        # Older Fountain samples predate the explicit flag and have a fixed manifest clock ID.
+        self.consecutive_frames = m.get("consecutive_frames", self.timing.get("clock_id") != "fountain_shared_capture")
+        if type(self.consecutive_frames) is not bool:
+            raise ValueError("consecutive_frames must be true or false")
         skew = self.timing.get("max_rgb_depth_skew_ns")
         if not self.timing.get("clock_id") or not self.timing.get("source") or not isinstance(self.timing.get("synthetic"), bool) or \
                 not isinstance(skew, int) or isinstance(skew, bool) or not 0 <= skew <= 50000000:

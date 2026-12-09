@@ -1,4 +1,5 @@
 #include "backend.hpp"
+#include "dataset_capabilities.hpp"
 #include "dataset_catalog.hpp"
 #include "dataset_download.hpp"
 #include "studio_settings.hpp"
@@ -21,6 +22,11 @@
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <wrl/client.h>
+#endif
+#ifdef __APPLE__
+namespace studio {
+std::filesystem::path BrowseForDataset(bool folder,std::string& error);
+}
 #endif
 
 namespace {
@@ -144,7 +150,34 @@ void Theme() {
   s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};
 }
 enum class RecordingAction { Preview, Stereo, Surround, Odometry, Mapping };
-enum class DatasetPurpose { All, Perception, Sequence, Stereo, Mapping, Odometry, Surround };
+enum class DatasetPurpose {
+  All, Perception, Detection, Segmentation, Tracking, Sequence, Quality, Masks, Boxes,
+  Stereo, Odometry, Mapping, Relocalization, Surround, Count
+};
+
+constexpr std::array DatasetPurposeFeatures{
+  DatasetFeature::Camera,DatasetFeature::Camera,DatasetFeature::Detection,DatasetFeature::Segmentation,
+  DatasetFeature::Tracking,DatasetFeature::Flow,DatasetFeature::Quality,DatasetFeature::MaskAnnotations,
+  DatasetFeature::BoxAnnotations,DatasetFeature::Stereo,DatasetFeature::Trajectory,DatasetFeature::Map3D,
+  DatasetFeature::Relocalization,DatasetFeature::Surround
+};
+static_assert(DatasetPurposeFeatures.size()==static_cast<std::size_t>(DatasetPurpose::Count));
+
+std::optional<DatasetFeature> PurposeFeature(DatasetPurpose purpose) {
+  if(purpose==DatasetPurpose::All)return std::nullopt;
+  return DatasetPurposeFeatures[static_cast<std::size_t>(purpose)];
+}
+
+const char* PurposeLabel(DatasetPurpose purpose) {
+  const auto feature=PurposeFeature(purpose);
+  return feature?FeatureName(*feature):"All datasets";
+}
+
+DatasetPurpose PurposeFor(DatasetFeature feature) {
+  for(std::size_t i=1;i<DatasetPurposeFeatures.size();++i)
+    if(DatasetPurposeFeatures[i]==feature)return static_cast<DatasetPurpose>(i);
+  return DatasetPurpose::All;
+}
 
 constexpr const char* DrivingMapExampleId="kitti_stereo_0005_16";
 
@@ -154,10 +187,11 @@ constexpr const char* AvmExampleId="surround_avm_example";
 constexpr const char* RgbdExampleId="redwood_rgbd";
 
 struct Ui {
-  int page{},scenario{},method{},limit{100},view{},model{},detector{},avm_mode{},model_selection{},catalog_selection{},dataset_selection{},import_units{},preview_width{960};
+  int page{},scenario{},method{},limit{100},view{},model{},detector{},avm_mode{},model_selection{},catalog_selection{},dataset_selection{-1},import_units{},preview_width{960};
   bool playing{},overlays{true},tracking{true},landmarks{true},metric{};
-  bool needs_frame{},route_dataset{},open_data_panel{},show_examples{};
+  bool needs_frame{},route_dataset{},open_data_panel{},show_examples{},open_feature_guide{};
   DatasetPurpose dataset_purpose{DatasetPurpose::All};
+  std::optional<DatasetFeature> opened_feature,download_feature;
   bool focus_data_panel{};
   char dataset_search[128]{};
   std::string dataset_recording_path;
@@ -166,13 +200,14 @@ struct Ui {
   int dataset_origin_page{};
   std::optional<RecordingAction> open_action,download_action;
   bool avm_calibration{},show_catalog{},show_import_path{},perception_scene{};
+  bool open_grid_tools{},open_scene_tools{},open_localization{},open_adas_details{};
   std::string download_to_open;
   int download_destination{-1};
   int avm_camera{};
   bool models_requested{};
   int flow_method{},tracker_2d{},vo_first{},map_first{},map_last{-1},localization_frame{4};
   bool work_fit_pending{true},work_show_preview{};
-  char work_path[4096]{},teacher_camera[4096]{},export_folder[4096]{},landmark_map[4096]{};
+  char work_path[4096]{},grid_path[4096]{},teacher_camera[4096]{},export_folder[4096]{},landmark_map[4096]{};
   float start_xy[2]{1,0},goal_xy[2]{8,-2},inflation_m{.2f};
   Camera work_camera;
   Texture work_image;
@@ -181,6 +216,7 @@ struct Ui {
   int download_budget_mb{160};
   char dataset_folder[4096]{},import_path[4096]{};
   std::string settings_error;
+  std::string feature_notice;
   std::string wanted_model,model_after_open;
   std::filesystem::path pending_download_open;
   std::uint64_t download_revision{},remembered_generation=~std::uint64_t(0);
@@ -208,15 +244,18 @@ struct Ui {
     else {view=1;model=id=="pphumanseg"?1:id=="deeplabv3_mobilenet"?2:id=="segformer_b0_cityscapes"?3:id=="twinlitenet"?4:0;}
     needs_frame=true;
   }
-  void Request(Backend&backend,const Snapshot&s,int index){const char*methods[]={"off","iou","kalman_iou"};
-    pending_ticket=backend.Frame(index,overlays,View(),Model(),s.source_generation,preview_width,{{"tracker_2d",methods[tracker_2d]}});}
+  void Request(Backend&backend,const Snapshot&s,int index) {
+    const char* methods[]={"off","iou","kalman_iou"};
+    const auto* tracker=tracker_2d&&DatasetInput::FromSource(s.source).temporal()?methods[tracker_2d]:"off";
+    pending_ticket=backend.Frame(index,overlays,View(),Model(),s.source_generation,preview_width,{{"tracker_2d",tracker}});
+  }
   void Frame(Backend&backend,const Snapshot&s){Request(backend,s,s.index);}
 };
 bool IsSurround(const Snapshot& s) {
   return Field(s.source,"dataset_format")=="surround_avm";
 }
 bool SupportsOdometry(const Snapshot& s) {
-  return !IsSurround(s) && s.source.value("vo_supported",true) && s.source.value("count",0)>=2;
+  return DatasetInput::FromSource(s.source).odometry;
 }
 void ShowInputIn(Ui& u,int page,int view) {
   u.page=page;
@@ -226,17 +265,20 @@ void ShowInputIn(Ui& u,int page,int view) {
   u.needs_frame=true;
 }
 void OpenDataset(Ui& u,Backend& backend,const Snapshot& s,const std::string& path,int destination=-1,
-                 std::optional<RecordingAction> action=std::nullopt) {
+                 std::optional<RecordingAction> action=std::nullopt,std::optional<DatasetFeature> feature=std::nullopt) {
   if(path.empty())return;
   u.playing=false;
   u.route_dataset=true;
   u.dataset_open_generation=s.source_generation;
   u.dataset_origin_page=destination==-1?u.page:destination;
   u.open_action=action;
+  u.opened_feature=feature;
   u.settings_error.clear();
+  u.feature_notice.clear();
   backend.Open(path);
 }
 void ShowDatasetPicker(Ui& u,DatasetPurpose purpose,bool show_examples) {
+  u.open_feature_guide=false;
   u.open_data_panel=true;
   u.focus_data_panel=true;
   if(u.dataset_purpose!=purpose) {
@@ -250,30 +292,21 @@ void ShowDatasetPicker(Ui& u,DatasetPurpose purpose,bool show_examples) {
   u.local_samples.clear();
 }
 
-bool IsMappingExample(const Json& entry) {
-  const auto format=Field(entry,"format");
-  return format=="rgbd_manifest"||format=="calibrated_stereo";
-}
-
 bool SupportsMapping(const Snapshot& s) {
-  return s.source.value("count",0)>=2&&!Field(s.source,"input_path").empty()&&
-    (s.source.value("rgbd_mapping_supported",false)||s.source.value("stereo_mapping_supported",false));
+  return DatasetInput::FromSource(s.source).mapping;
 }
 
-const char* RecordingActionUnavailable(RecordingAction action,const Snapshot& s) {
-  if(s.source.empty())return "Open a recording first.";
+std::string RecordingActionUnavailable(RecordingAction action,const Snapshot& s) {
+  DatasetFeature feature=DatasetFeature::Camera;
   switch(action) {
-    case RecordingAction::Stereo:
-      return s.source.value("stereo_supported",false)?nullptr:"Requires a calibrated stereo pair.";
-    case RecordingAction::Surround:
-      return IsSurround(s)?nullptr:"Requires four calibrated surround cameras.";
-    case RecordingAction::Mapping:
-      return SupportsMapping(s)?nullptr:"Requires ordered registered RGB-D or calibrated stereo.";
-    case RecordingAction::Odometry:
-      return SupportsOdometry(s)?nullptr:"Requires an ordered sequence with usable camera calibration.";
-    default:
-      return IsSurround(s)?"Choose Surround view for this four-camera recording.":nullptr;
+    case RecordingAction::Stereo:feature=DatasetFeature::Stereo;break;
+    case RecordingAction::Surround:feature=DatasetFeature::Surround;break;
+    case RecordingAction::Mapping:feature=DatasetFeature::Map3D;break;
+    case RecordingAction::Odometry:feature=DatasetFeature::Trajectory;break;
+    case RecordingAction::Preview:break;
   }
+  auto capability=AssessFeature(feature,DatasetInput::FromSource(s.source));
+  return capability.accepts_dataset()?std::string{}:std::move(capability.detail);
 }
 
 const Json* FindModel(const Snapshot& s,const std::string& id) {
@@ -282,8 +315,50 @@ const Json* FindModel(const Snapshot& s,const std::string& id) {
   return entry==s.models.end()?nullptr:&*entry;
 }
 
+const Json* FindReadyModel(const Snapshot& s,std::string_view task) {
+  const auto entry=std::find_if(s.models.begin(),s.models.end(),[&](const Json& model) {
+    return DatasetText(model,"task")==task&&DatasetBool(model,"available");
+  });
+  return entry==s.models.end()?nullptr:&*entry;
+}
+
+ToolContext DatasetTools(const Snapshot& s) {
+  ToolContext context;
+  context.detector=FindReadyModel(s,"detection_2d")!=nullptr;
+  context.segmenter=FindReadyModel(s,"segmentation")!=nullptr;
+  const auto& workspace=*s.workspace;
+  const auto kind=DatasetText(workspace,"kind");
+  if(kind=="occupancy_grid")context.occupancy_grid=true;
+  context.scene_snapshot=kind=="scene";
+  const auto report=workspace.find("report");
+  if(kind!="rgbd_mapping"||report==workspace.end()||
+      DatasetText(s.source,"input_path").empty()||
+      DatasetText(*report,"source_path")!=DatasetText(s.source,"input_path"))return context;
+  context.landmark_map=DatasetFrames(*report,"landmark_count")>0;
+  const auto grid=report->find("grid_status");
+  context.occupancy_grid=grid!=report->end()&&DatasetBool(*grid,"available");
+  return context;
+}
+
+const char* CapabilityLabel(CapabilityStatus status) {
+  switch(status) {
+    case CapabilityStatus::Ready:return "Ready";
+    case CapabilityStatus::Setup:return "Setup needed";
+    case CapabilityStatus::Unknown:return "Check on open";
+    default:return "Unavailable";
+  }
+}
+
+void CapabilityBadge(CapabilityStatus status) {
+  const ImVec4 color=status==CapabilityStatus::Ready?ImVec4(.48f,.81f,.64f,1):
+    status==CapabilityStatus::Setup?ImVec4(.94f,.73f,.43f,1):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+  ImGui::TextColored(color,"%s",CapabilityLabel(status));
+}
+
+std::string DatasetInputSummary(const DatasetInput& input);
+
 void RunRecordingAction(Ui& u,Backend& backend,const Snapshot& s,RecordingAction action) {
-  if(const auto* reason=RecordingActionUnavailable(action,s)) {u.settings_error=reason;return;}
+  if(auto reason=RecordingActionUnavailable(action,s);!reason.empty()) {u.settings_error=reason;return;}
   u.playing=false;
   switch(action) {
     case RecordingAction::Preview:ShowInputIn(u,0,0);break;
@@ -384,6 +459,11 @@ void DatasetBar(Ui& u,const Snapshot& s,const std::vector<Json>& datasets,const 
   if(panel_open)ImGui::PopStyleColor();
   u.open_data_anchor=ImGui::GetItemRectMin();
   ImGui::SameLine();
+  if(ImGui::Button("What can I run?")) {
+    u.open_feature_guide=!u.open_feature_guide;
+    if(u.open_feature_guide)u.open_data_panel=false;
+  }
+  ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   if(s.operation=="open")Muted("Opening dataset...");
   else if(s.source.empty())Muted("No dataset selected");
@@ -482,9 +562,7 @@ void SyntheticExample(Ui& u,Backend& backend,const Snapshot& s) {
 }
 
 bool HasAnnotationMasks(const Snapshot& s) {
-  if(s.source.value("synthetic",false))return true;
-  const auto streams=s.source.value("streams",Json::object());
-  return streams.value("semantic_ground_truth",Json::object()).value("available",false);
+  return DatasetInput::FromSource(s.source).masks;
 }
 
 const char* PerceptionToolLabel(int view) {
@@ -498,18 +576,15 @@ const char* PerceptionToolLabel(int view) {
   }
 }
 
-const char* PerceptionInputIssue(int view,const Snapshot& s) {
-  if(s.source.empty())return "Open a camera recording.";
-  if(IsSurround(s))return "Use Surround view for this recording.";
-  if(view==4&&(s.source.value("count",0)<2||s.source.value("independent_images",false)))
-    return "Optical flow needs two ordered camera frames.";
-  if(view==6&&!s.source.value("stereo_supported",false))
-    return "Stereo depth needs a synchronized, calibrated left and right camera pair.";
-  return nullptr;
+std::optional<std::string> PerceptionInputIssue(int view,const Snapshot& s) {
+  const auto feature=view==4?DatasetFeature::Flow:view==6?DatasetFeature::Stereo:DatasetFeature::Camera;
+  auto capability=AssessFeature(feature,DatasetInput::FromSource(s.source));
+  if(capability.accepts_dataset())return std::nullopt;
+  return std::move(capability.detail);
 }
 
 bool PerceptionPreviewSupported(int view,const Snapshot& s) {
-  return PerceptionInputIssue(view,s)==nullptr;
+  return !PerceptionInputIssue(view,s).has_value();
 }
 
 constexpr const char* SegmentationNames[]={"Annotation masks (GT)","PPHumanSeg",
@@ -544,6 +619,64 @@ void QueuePerceptionFrame(Ui& u,Backend& backend,const Snapshot& s) {
     u.needs_frame=false;
   } else {
     u.needs_frame=true;
+  }
+}
+
+void OpenFeatureWorkspace(Ui& u,Backend& backend,const Snapshot& s,DatasetFeature feature) {
+  u.playing=false;
+  u.feature_notice.clear();
+  const auto input=DatasetInput::FromSource(s.source);
+  const auto support=AssessFeature(feature,input,DatasetTools(s));
+  if(!support.accepts_dataset()&&(input.surround||feature==DatasetFeature::MaskAnnotations||
+      feature==DatasetFeature::BoxAnnotations||feature==DatasetFeature::Adas))u.feature_notice=support.detail;
+  switch(feature) {
+    case DatasetFeature::Map3D:
+    case DatasetFeature::Relocalization:
+    case DatasetFeature::Grid:
+    case DatasetFeature::Scene:
+    case DatasetFeature::Teacher:
+      ShowInputIn(u,7,IsSurround(s)?3:0);
+      u.open_localization=feature==DatasetFeature::Relocalization;
+      u.open_grid_tools=feature==DatasetFeature::Grid;
+      u.open_scene_tools=feature==DatasetFeature::Scene||feature==DatasetFeature::Teacher;
+      break;
+    case DatasetFeature::Trajectory:
+      ShowInputIn(u,1,IsSurround(s)?3:0);
+      break;
+    case DatasetFeature::Surround:
+      ShowInputIn(u,6,IsSurround(s)?3:0);
+      break;
+    default:
+      if(IsSurround(s)) {
+        u.page=0;
+        return;
+      }
+      u.perception_scene=feature==DatasetFeature::BoxAnnotations||feature==DatasetFeature::Adas;
+      if(feature==DatasetFeature::Detection||feature==DatasetFeature::Tracking) {
+        if(const auto* current=FindModel(s,u.detector?"yolox_s":"nanodet");!current||!DatasetBool(*current,"available")) {
+          if(const auto* model=FindReadyModel(s,"detection_2d"))u.SelectModel(Field(*model,"model"));
+        }
+        if(feature==DatasetFeature::Tracking&&u.tracker_2d==0)u.tracker_2d=2;
+        ShowInputIn(u,0,2);
+      } else if(feature==DatasetFeature::Segmentation) {
+        if(const auto* current=u.model?FindModel(s,SegmentationIds[u.model]):nullptr;
+           !current||!DatasetBool(*current,"available")) {
+          u.SelectModel("pphumanseg");
+          if(const auto* model=FindReadyModel(s,"segmentation"))u.SelectModel(Field(*model,"model"));
+        }
+        ShowInputIn(u,0,1);
+      } else if(feature==DatasetFeature::MaskAnnotations&&input.masks) {
+        u.model=0;
+        ShowInputIn(u,0,1);
+      } else {
+        const int view=feature==DatasetFeature::Flow?4:feature==DatasetFeature::Quality?5:
+                       feature==DatasetFeature::Stereo?6:0;
+        ShowInputIn(u,0,view);
+      }
+      if(u.perception_scene)u.overlays=true;
+      u.open_adas_details=feature==DatasetFeature::Adas;
+      if(input.camera())QueuePerceptionFrame(u,backend,s);
+      break;
   }
 }
 
@@ -593,6 +726,10 @@ bool PerceptionModelControls(Ui& u,Backend& backend,const Snapshot& s) {
 
 void PerceptionControls(Ui& u,Backend& backend,const Snapshot& s) {
   ImGui::SeparatorText("Camera tools");
+  if(!u.feature_notice.empty()) {
+    ImGui::TextWrapped("%s",u.feature_notice.c_str());
+    if(ImGui::SmallButton("Dismiss"))u.feature_notice.clear();
+  }
   ImGui::BeginDisabled(s.busy);
   bool changed=false;
   if(ImGui::BeginTable("Camera tool list",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoPadOuterX)) {
@@ -604,11 +741,12 @@ void PerceptionControls(Ui& u,Backend& backend,const Snapshot& s) {
       if(ImGui::Selectable(PerceptionToolLabel(view),u.view==view,ImGuiSelectableFlags_SpanAllColumns)) {
         u.view=view;
         u.perception_scene=false;
+        u.feature_notice.clear();
         if(view==1&&u.model==0&&!HasAnnotationMasks(s))u.model=1;
         changed=true;
       }
-      if(const auto* issue=PerceptionInputIssue(view,s))
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",issue);
+      if(const auto issue=PerceptionInputIssue(view,s))
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",issue->c_str());
       ImGui::TableNextColumn();
       const std::string_view status=PerceptionToolStatus(view,u,s);
       if(status=="Ready"||status=="Dataset masks")
@@ -618,8 +756,8 @@ void PerceptionControls(Ui& u,Backend& backend,const Snapshot& s) {
     ImGui::EndTable();
   }
   if(u.view!=0)ImGui::Spacing();
-  if(const auto* issue=PerceptionInputIssue(u.view,s)) {
-    ImGui::TextWrapped("%s",issue);
+  if(const auto issue=PerceptionInputIssue(u.view,s)) {
+    ImGui::TextWrapped("%s",issue->c_str());
     if(u.view==6&&PrimaryButton("Choose stereo dataset"))
       ShowDatasetPicker(u,DatasetPurpose::Stereo,true);
     if(u.view==4&&PrimaryButton("Choose camera sequence"))
@@ -641,16 +779,25 @@ void PerceptionControls(Ui& u,Backend& backend,const Snapshot& s) {
       changed=true;
     }
   } else if(u.view==6) {
-    Muted("StereoSGBM");
+    Muted("Metric depth from the rectified left and right images.");
     if(ImGui::SmallButton("Change stereo dataset"))
       ShowDatasetPicker(u,DatasetPurpose::Stereo,true);
   }
-  if(ImGui::CollapsingHeader("Preview options",ImGuiTreeNodeFlags_SpanLabelWidth)) {
-    if(u.view==2) {
-      const char* tracking[]={"Tracking off","IoU association","Kalman + IoU association"};
+  if(u.view==2) {
+    ImGui::SeparatorText("2D tracking");
+    const auto input=DatasetInput::FromSource(s.source);
+    if(input.temporal()) {
+      const char* tracking[]={"Off","IoU association","Kalman + IoU"};
       ImGui::SetNextItemWidth(-1);
       changed|=ImGui::Combo("##Tracker2D",&u.tracker_2d,tracking,3);
+      if(u.tracker_2d)Muted("Play in order to maintain IDs. Seeking resets the tracks.");
+    } else {
+      Muted(AssessFeature(DatasetFeature::Tracking,input).detail);
+      if(ImGui::SmallButton("Find tracking sequences"))
+        ShowDatasetPicker(u,DatasetPurpose::Tracking,true);
     }
+  }
+  if(ImGui::CollapsingHeader("Preview options",ImGuiTreeNodeFlags_SpanLabelWidth)) {
     const char* sizes[]={"640 px","960 px","1280 px","1920 px"};
     const int widths[]={640,960,1280,1920};
     int resolution=u.preview_width<=640?0:u.preview_width<=960?1:u.preview_width<=1280?2:3;
@@ -662,6 +809,8 @@ void PerceptionControls(Ui& u,Backend& backend,const Snapshot& s) {
   }
   if(changed)QueuePerceptionFrame(u,backend,s);
   ImGui::EndDisabled();
+  if(u.perception_scene&&AssessFeature(DatasetFeature::Adas,DatasetInput::FromSource(s.source)).accepts_dataset())
+    EventFeed(s);
   SyntheticExample(u,backend,s);
 }
 
@@ -825,6 +974,7 @@ void CameraPanel(Ui&u,const Snapshot&s) {
     const auto& pose=s.frame.at("pose");
     ImGui::Text("Pose %s  |  %d inliers",Field(pose,"status").c_str(),pose.value("inliers",0));
   }
+  if(perception&&u.open_adas_details)ImGui::SetNextItemOpen(true,ImGuiCond_Always);
   if(perception&&!ImGui::TreeNode("Camera details"))return;
   if(s.source.contains("streams")&&ImGui::TreeNode("Input and calibration")) {
     const auto&streams=s.source.at("streams");
@@ -852,6 +1002,8 @@ void CameraPanel(Ui&u,const Snapshot&s) {
     ImGui::Text("Source timestamp: %lld ns",static_cast<long long>(s.frame.value("timestamp_ns",std::int64_t(0))));
     ImGui::TreePop();
   }
+  if(perception&&u.open_adas_details)ImGui::SetNextItemOpen(true,ImGuiCond_Always);
+  u.open_adas_details=false;
   if(perception&&ImGui::TreeNode("Scene and ADAS")) {
     if(s.frame.contains("ego_speed_mps")&&s.frame.at("ego_speed_mps").is_number())ImGui::Text("Known ego speed: %.2f m/s",s.frame.at("ego_speed_mps").get<double>());
     if(s.source.value("synthetic",false))Muted("Test geometry and GT labels; not AI detection.");
@@ -954,12 +1106,7 @@ void PerceptionPanel(Ui&u,Backend& backend,const Snapshot&s,Renderer& renderer,f
   ImGui::TableSetupColumn("Output",ImGuiTableColumnFlags_WidthStretch);
   ImGui::TableNextColumn();
   ImGui::BeginChild("PerceptionTools",{0,body-4},true);
-  const int count=s.source.value("count",0);
-  if(s.source.value("stereo_supported",false))ImGui::TextDisabled("Calibrated stereo  /  %d pairs",count);
-  else if(s.source.value("rgbd_mapping_supported",false))ImGui::TextDisabled("RGB-D  /  %d pairs",count);
-  else if(count==1)Muted("Single image");
-  else if(s.source.value("independent_images",false))ImGui::TextDisabled("%d still images",count);
-  else ImGui::TextDisabled("%d camera frames",count);
+  Muted(DatasetInputSummary(DatasetInput::FromSource(s.source)));
   PerceptionControls(u,backend,s);
   ImGui::EndChild();
   ImGui::TableNextColumn();
@@ -1026,15 +1173,17 @@ void PlaybackTransport(Ui&u,Backend&backend,const Snapshot&s) {
 void OpenExample(Ui& u,Backend& backend,const Snapshot& s,const Json& entry,
                  const StudioSettings& settings,DatasetDownload& downloader,int destination,
                  std::optional<RecordingAction> action=std::nullopt,
-                 std::optional<std::uint64_t> download_limit=std::nullopt) {
+                 std::optional<std::uint64_t> download_limit=std::nullopt,
+                 std::optional<DatasetFeature> feature=std::nullopt) {
   const auto folder=CachedDatasetPath(settings.dataset_cache,entry);
   if(LocalSampleReadyAt(folder,entry)) {
-    OpenDataset(u,backend,s,folder.u8string(),destination,action);
+    OpenDataset(u,backend,s,folder.u8string(),destination,action,feature);
   } else if(downloader.Start(Field(entry,"id"),settings.dataset_cache,
                              download_limit.value_or(settings.download_max_bytes))) {
     u.download_to_open=Field(entry,"id");
     u.download_destination=destination;
     u.download_action=action;
+    u.download_feature=feature;
     u.settings_error.clear();
   } else {
     u.settings_error="Could not start this example. Check the download settings.";
@@ -1322,6 +1471,7 @@ void WorkbenchPanel(Ui& u,Backend& backend,const Snapshot& s,Renderer& renderer,
   const auto& report=stale_map?empty:saved_report;
   const bool has_session=kind=="rgbd_mapping";
   const bool has_cloud=has_session&&report.value("cloud_points",0)>0;
+  const bool has_landmarks=has_session&&DatasetFrames(report,"landmark_count")>0;
   const bool can_step=has_session&&report.contains("next_frame")&&!report.at("next_frame").is_null();
   const auto grid=report.value("grid_status",Json::object());
   const bool has_grid=kind=="occupancy_grid"||(grid.is_object()&&grid.value("available",false));
@@ -1432,41 +1582,54 @@ void WorkbenchPanel(Ui& u,Backend& backend,const Snapshot& s,Renderer& renderer,
       ImGui::SetNextItemWidth(-1);
       ImGui::InputTextWithHint("##MapExportPath","Default: .cache/exports",u.export_folder,sizeof(u.export_folder));
     }
-    if(has_cloud&&ImGui::CollapsingHeader("Test relocalization",ImGuiTreeNodeFlags_SpanLabelWidth)) {
+  }
+  if(can_map) {
+    if(u.open_localization) {
+      ImGui::SetNextItemOpen(true);
+      u.open_localization=false;
+    }
+    if(ImGui::CollapsingHeader("Relocalization",ImGuiTreeNodeFlags_SpanLabelWidth)) {
+      if(!has_landmarks)Muted("Build a 3D map to estimate a query frame's pose against its landmarks.");
       ImGui::SetNextItemWidth(80);
       ImGui::InputInt("Query frame",&u.localization_frame);
       u.localization_frame=std::clamp(u.localization_frame,0,frames-1);
-      ImGui::SetNextItemWidth(-1);
-      ImGui::InputTextWithHint("##LandmarkMap","Saved map folder (optional)",u.landmark_map,sizeof(u.landmark_map));
-      ImGui::BeginDisabled(s.busy);
+      if(ImGui::TreeNode("Saved landmarks (optional)")) {
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##LandmarkMap","Saved map folder",u.landmark_map,sizeof(u.landmark_map));
+        ImGui::TreePop();
+      }
+      ImGui::BeginDisabled(s.busy||!has_session||(!has_landmarks&&!u.landmark_map[0]));
       if(ImGui::Button("Locate frame"))request({{"action","localize"},{"index",u.localization_frame},{"map_path",u.landmark_map}});
       ImGui::EndDisabled();
       if(report.contains("localization")) {
         const auto& localization=report.at("localization");
         ImGui::Text("Frame %d  |  %s",localization.value("query_frame",0),
-                    localization.value("success",false)?"Located":"No reliable pose");
+                    localization.value("pose_valid",false)?"Located":"No reliable pose");
         ImGui::TextDisabled("%d inliers",localization.value("inliers",0));
       }
     }
   }
-  if(!report.empty()&&ImGui::CollapsingHeader("Technical details",ImGuiTreeNodeFlags_SpanLabelWidth))
-    ImGui::TextWrapped("%s",report.dump(2).c_str());
   ImGui::BeginDisabled(s.busy);
-  if(ImGui::CollapsingHeader("Advanced tools",ImGuiTreeNodeFlags_SpanLabelWidth)) {
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##WorkbenchPath","Scene JSON or map YAML",u.work_path,sizeof(u.work_path));
-    if(ImGui::Button("Generated scene example"))request({{"action","scene_demo"}});
-    if(ImGui::Button("Open SceneSnapshot")&&u.work_path[0])request({{"action","scene_open"},{"path",u.work_path}});
-    ImGui::BeginDisabled(kind!="scene");
-    if(ImGui::Button("Export scene JSON"))request({{"action","scene_export"}});
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##TeacherCamera","Calibrated camera JSON",u.teacher_camera,sizeof(u.teacher_camera));
-    if(ImGui::Button("Project teacher boxes")&&u.teacher_camera[0])request({{"action","teacher_project"},{"path",u.teacher_camera}});
-    if(ImGui::Button("Export unreviewed candidates"))request({{"action","teacher_export"}});
-    ImGui::EndDisabled();
-    ImGui::SeparatorText("Occupancy grid");
+  if(u.open_grid_tools) {
+    ImGui::SetNextItemOpen(true);
+    u.open_grid_tools=false;
+  }
+  const auto grid_flags=ImGuiTreeNodeFlags_SpanLabelWidth|(has_grid?ImGuiTreeNodeFlags_DefaultOpen:0);
+  if(ImGui::CollapsingHeader("Occupancy grid / A*",grid_flags)) {
+    if(!has_grid)Muted(AssessFeature(DatasetFeature::Grid,DatasetInput::FromSource(s.source)).detail);
     if(ImGui::Button("Generated grid example"))request({{"action","grid_demo"}});
-    if(ImGui::Button("Open ROS map YAML")&&u.work_path[0])request({{"action","grid_open"},{"path",u.work_path}});
+    ImGui::SetNextItemWidth(-1);
+    const bool submit=ImGui::InputTextWithHint("##GridPath","ROS map YAML path",u.grid_path,sizeof(u.grid_path),
+                                             ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::BeginDisabled(!u.grid_path[0]);
+    if((ImGui::Button("Open ROS map YAML")||submit)&&u.grid_path[0])
+      request({{"action","grid_open"},{"path",u.grid_path}});
+    ImGui::EndDisabled();
+    if(report.contains("path_preview")) {
+      const auto& route=report.at("path_preview");
+      Muted(route.value("success",false)?"Route found. Inspect the grid preview.":
+        Field(route,"reason","No route found."));
+    }
     ImGui::BeginDisabled(!has_grid);
     ImGui::SetNextItemWidth(-1);ImGui::InputFloat2("Start [m]",u.start_xy);
     ImGui::SetNextItemWidth(-1);ImGui::InputFloat2("Goal [m]",u.goal_xy);
@@ -1478,27 +1641,44 @@ void WorkbenchPanel(Ui& u,Backend& backend,const Snapshot& s,Renderer& renderer,
     if(ImGui::Button("Export Nav2 map"))request({{"action","grid_export"}});
     ImGui::EndDisabled();
   }
+  if(u.open_scene_tools) {
+    ImGui::SetNextItemOpen(true);
+    u.open_scene_tools=false;
+  }
+  if(ImGui::CollapsingHeader("Scene import and teacher boxes",ImGuiTreeNodeFlags_SpanLabelWidth)) {
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##WorkbenchPath","Scene JSON path",u.work_path,sizeof(u.work_path));
+    if(ImGui::Button("Generated scene example"))request({{"action","scene_demo"}});
+    if(ImGui::Button("Open SceneSnapshot")&&u.work_path[0])request({{"action","scene_open"},{"path",u.work_path}});
+    ImGui::BeginDisabled(kind!="scene");
+    if(ImGui::Button("Export scene JSON"))request({{"action","scene_export"}});
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##TeacherCamera","Calibrated camera JSON",u.teacher_camera,sizeof(u.teacher_camera));
+    if(ImGui::Button("Project teacher boxes")&&u.teacher_camera[0])request({{"action","teacher_project"},{"path",u.teacher_camera}});
+    if(ImGui::Button("Export unreviewed candidates"))request({{"action","teacher_export"}});
+    ImGui::EndDisabled();
+  }
   ImGui::EndDisabled();
+  if(!report.empty()&&ImGui::CollapsingHeader("Technical details",ImGuiTreeNodeFlags_SpanLabelWidth))
+    ImGui::TextWrapped("%s",report.dump(2).c_str());
   ImGui::EndChild();
 
   ImGui::TableNextColumn();
   ImGui::BeginChild("WorkbenchScene",{0,0},true);
-  ImGui::SeparatorText(kind=="scene"?"3D scene":"3D map");
+  ImGui::SeparatorText(kind=="scene"?"3D scene":kind=="occupancy_grid"?"Occupancy grid":"3D map");
   if(!can_map&&kind=="empty") {
     if(s.operation=="open")Muted("Loading the selected dataset...");
     else {
-      if(Field(s.source,"dataset_format")=="kitti_raw")
-        Muted("This KITTI recording has one camera. Choose a depth recording or a calibrated stereo pair for a 3D map.");
-      else Muted("Build a map and camera path from a depth recording or calibrated stereo.");
+      Muted(AssessFeature(DatasetFeature::Map3D,DatasetInput::FromSource(s.source)).detail);
       ImGui::Spacing();
       ExampleButton(u,backend,s,datasets,settings,downloader,download,RgbdExampleId,
         "Try indoor mapping","Five RGB-D frames. Downloads about 4 MB if needed.",7,RecordingAction::Mapping);
       SameLineIfFits("Try driving mapping");
       ExampleButton(u,backend,s,datasets,settings,downloader,download,DrivingMapExampleId,
         "Try driving mapping","Sixteen calibrated stereo pairs. Downloads about 32 MB if needed.",7,RecordingAction::Mapping);
-      SameLineIfFits("Choose dataset");
+      SameLineIfFits("Choose mapping dataset");
       ImGui::BeginDisabled(s.busy);
-      if(ImGui::Button("Choose dataset"))ShowDatasetPicker(u,DatasetPurpose::Mapping,true);
+      if(ImGui::Button("Choose mapping dataset"))ShowDatasetPicker(u,DatasetPurpose::Mapping,true);
       ImGui::EndDisabled();
       if(SupportsOdometry(s)) {
         ImGui::Spacing();
@@ -1530,9 +1710,13 @@ void WorkbenchPanel(Ui& u,Backend& backend,const Snapshot& s,Renderer& renderer,
     u.work_built=s.workspace_revision;
   }
   if(u.work_image.handle&&kind!="empty"&&(!has_session||report.value("processed_frames",0)>0)) {
-    if(ImGui::SmallButton(u.work_show_preview?"Show map":"Show frame preview"))u.work_show_preview=!u.work_show_preview;
-    if(u.work_show_preview) {
-      if(report.contains("preview_frame"))ImGui::TextDisabled("Frame %d",report.at("preview_frame").get<int>());
+    const bool grid_preview=has_grid&&Field(workspace,"preview_kind")!="frame";
+    if(kind!="occupancy_grid"&&ImGui::SmallButton(u.work_show_preview?"Show 3D map":grid_preview?"Show grid preview":"Show frame preview"))
+      u.work_show_preview=!u.work_show_preview;
+    if(u.work_show_preview||kind=="occupancy_grid") {
+      if(!grid_preview&&report.contains("localization"))
+        ImGui::TextDisabled("Query frame %d",report.at("localization").value("query_frame",0));
+      else if(!grid_preview&&report.contains("preview_frame"))ImGui::TextDisabled("Frame %d",report.at("preview_frame").get<int>());
       const auto size=ImGui::GetContentRegionAvail();
       const float scale=std::min(size.x/u.work_image.width,std::max(1.f,size.y)/u.work_image.height);
       ImGui::Image(ImTextureID(u.work_image.handle),{u.work_image.width*scale,u.work_image.height*scale});
@@ -1603,19 +1787,6 @@ std::string DownloadSize(std::uint64_t bytes) {
   return text;
 }
 
-int DatasetDestination(DatasetPurpose purpose) {
-  switch(purpose) {
-    case DatasetPurpose::Perception:
-    case DatasetPurpose::Sequence:
-    case DatasetPurpose::Stereo:return 0;
-    case DatasetPurpose::Mapping:return 7;
-    case DatasetPurpose::Odometry:return 1;
-    case DatasetPurpose::Surround:return 6;
-    case DatasetPurpose::All:return -1;
-  }
-  return -1;
-}
-
 bool DatasetMatchesSearch(std::string text,const char* search) {
   if(!search[0])return true;
   std::string query(search);
@@ -1638,18 +1809,20 @@ const char* DatasetFormatLabel(const std::string& format) {
 }
 
 bool ExampleFitsDatasetPurpose(const Json& entry,DatasetPurpose purpose) {
-  const auto format=Field(entry,"format");
+  const auto feature=PurposeFeature(purpose);
+  return !feature||AssessFeature(*feature,DatasetInput::FromExample(entry)).accepts_dataset();
+}
+
+const char* SuggestedDataset(DatasetPurpose purpose) {
   switch(purpose) {
-    case DatasetPurpose::Perception:return format!="surround_avm";
-    case DatasetPurpose::Sequence:return format=="kitti_raw"||format=="calibrated_stereo"||
-      format=="rgbd_manifest"||format=="tum_rgbd";
-    case DatasetPurpose::Stereo:return format=="calibrated_stereo";
-    case DatasetPurpose::Mapping:return IsMappingExample(entry);
-    case DatasetPurpose::Odometry:return format=="kitti_raw"||format=="calibrated_stereo";
-    case DatasetPurpose::Surround:return format=="surround_avm";
-    case DatasetPurpose::All:return true;
+    case DatasetPurpose::Masks:return "camvid_samples";
+    case DatasetPurpose::Boxes:return "kitti_object_single";
+    case DatasetPurpose::Stereo:return DrivingMapExampleId;
+    case DatasetPurpose::Mapping:
+    case DatasetPurpose::Relocalization:return RgbdExampleId;
+    case DatasetPurpose::Surround:return AvmExampleId;
+    default:return DrivingExampleId;
   }
-  return false;
 }
 
 std::string SavedDatasetLabel(const Json& entry) {
@@ -1687,23 +1860,11 @@ bool SavedDatasetMissing(const std::string& path) {
 }
 
 const char* SavedDatasetCompatibility(const Json& entry,DatasetPurpose purpose) {
-  const auto format=Field(entry,"format");
-  if(purpose==DatasetPurpose::All)return "Saved";
-  if(purpose==DatasetPurpose::Sequence) {
-    const auto frames=entry.find("frames");
-    if((frames!=entry.end()&&frames->is_number_integer()&&frames->get<int>()==1)||
-       format=="surround_avm"||format=="camvid"||format=="kitti_object")return "Other workspace";
-    if(ExampleFitsDatasetPurpose(entry,purpose)||format=="video")return "Compatible";
-    return "Check on open";
-  }
-  if(purpose==DatasetPurpose::Perception||purpose==DatasetPurpose::Stereo||purpose==DatasetPurpose::Surround) {
-    if(format.empty()||format=="unknown")return "Check on open";
-    return ExampleFitsDatasetPurpose(entry,purpose)?"Compatible":"Other workspace";
-  }
-  const auto capability=entry.find(purpose==DatasetPurpose::Mapping?"mapping_supported":"odometry_supported");
-  if(capability!=entry.end()&&capability->is_boolean())
-    return capability->get<bool>()?"Compatible":"Other workspace";
-  return "Check on open";
+  const auto feature=PurposeFeature(purpose);
+  if(!feature)return "Saved";
+  const auto support=AssessFeature(*feature,SavedDatasetInput(entry));
+  if(support.status==CapabilityStatus::Unknown)return "Check on open";
+  return support.accepts_dataset()?"Compatible":"Other workspace";
 }
 
 bool DatasetListRow(const std::string& name,const std::string& state,bool selected) {
@@ -1713,9 +1874,125 @@ bool DatasetListRow(const std::string& name,const std::string& state,bool select
   if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",name.c_str());
   ImGui::TableSetColumnIndex(1);
   if(state=="Current")ImGui::TextColored({.37f,.78f,.91f,1},"%s",state.c_str());
-  else if(state=="Ready"||state=="Compatible")ImGui::TextColored({.48f,.81f,.64f,1},"%s",state.c_str());
+  else if(state=="On disk"||state=="Compatible")ImGui::TextColored({.48f,.81f,.64f,1},"%s",state.c_str());
   else ImGui::TextDisabled("%s",state.c_str());
   return clicked;
+}
+
+std::string DatasetInputSummary(const DatasetInput& input) {
+  if(!input.known)return "Streams and calibration will be checked on open.";
+  if(!input.present)return "No dataset open";
+  std::string summary=std::to_string(input.frames)+(input.frames==1?" frame":" frames");
+  if(input.surround)summary+=" / Four calibrated cameras";
+  else if(input.stereo)summary+=" / Calibrated stereo";
+  else if(input.depth)summary+=" / RGB-D";
+  else summary+=" / RGB";
+  if(!input.surround&&!input.stereo) {
+    if(input.independent&&input.frames>1)summary+=" / Independent images";
+    else if(input.sparse)summary+=" / Sparse sequence";
+    else if(input.temporal())summary+=" / Consecutive frames";
+  }
+  if(input.masks)summary+=" / Pixel labels";
+  if(input.boxes)summary+=" / 3D box labels";
+  return summary;
+}
+
+void DatasetCapabilityDetails(const DatasetInput& input,ToolContext context,std::optional<DatasetFeature> selected) {
+  Muted(DatasetInputSummary(input));
+  if(selected) {
+    const auto capability=AssessFeature(*selected,input,context);
+    CapabilityBadge(capability.status);
+    ImGui::SameLine();
+    ImGui::TextUnformatted(FeatureName(*selected));
+    Muted(capability.detail);
+  } else if(input.present) {
+    std::string ready;
+    int count=0;
+    for(const auto feature:{DatasetFeature::Surround,DatasetFeature::Stereo,DatasetFeature::Map3D,
+        DatasetFeature::BoxAnnotations,DatasetFeature::MaskAnnotations,DatasetFeature::Trajectory,
+        DatasetFeature::Tracking,DatasetFeature::Flow}) {
+      if(AssessFeature(feature,input,context).status!=CapabilityStatus::Ready)continue;
+      if(!ready.empty())ready+=" / ";
+      ready+=FeatureName(feature);
+      if(++count==3)break;
+    }
+    if(!ready.empty())Muted("Ready for "+ready);
+  }
+  if(!input.known||!input.present)return;
+  if(ImGui::TreeNode("Tools and requirements")) {
+    for(std::size_t i=0;i<DatasetFeatureNames.size();++i) {
+      const auto feature=static_cast<DatasetFeature>(i);
+      if(feature==selected)continue;
+      const auto capability=AssessFeature(feature,input,context);
+      ImGui::TextUnformatted(FeatureName(feature));
+      SameLineIfFits(CapabilityLabel(capability.status));
+      CapabilityBadge(capability.status);
+      Muted(capability.detail);
+    }
+    ImGui::TreePop();
+  }
+}
+
+void OpenSyntheticFeature(Ui& u,Backend& backend,const Snapshot& s,DatasetFeature feature) {
+  u.scenario=feature==DatasetFeature::Adas?1:0;
+  u.perception_camera={};
+  u.playing=false;
+  u.route_dataset=true;
+  u.dataset_open_generation=s.source_generation;
+  u.dataset_origin_page=0;
+  u.open_action.reset();
+  u.opened_feature=feature;
+  u.open_feature_guide=false;
+  backend.Open("",u.scenario==1?"lead_departure":"drive");
+}
+
+void DatasetFeatureGuide(Ui& u,Backend& backend,const Snapshot& s,const std::vector<Json>& datasets) {
+  const auto input=DatasetInput::FromSource(s.source);
+  const auto context=DatasetTools(s);
+  ImGui::TextWrapped("%s",input.present?RecordingName(s,datasets).c_str():"No dataset open");
+  if(input.present) {
+    auto summary=DatasetInputSummary(input);
+    if(!input.independent&&input.frames>1)
+      summary+=input.recorded_clock?" / Recorded timestamps":" / No recorded capture clock";
+    Muted(summary);
+  }
+  if(PrimaryButton("Browse datasets by tool"))ShowDatasetPicker(u,DatasetPurpose::All,true);
+  ImGui::Spacing();
+  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{6,5});
+  if(ImGui::BeginTable("DatasetCapabilities",4,ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_RowBg)) {
+    ImGui::TableSetupColumn("Tool",ImGuiTableColumnFlags_WidthFixed,160.f);
+    ImGui::TableSetupColumn("Status",ImGuiTableColumnFlags_WidthFixed,105.f);
+    ImGui::TableSetupColumn("What it needs",ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("##Action",ImGuiTableColumnFlags_WidthFixed,137.f);
+    ImGui::TableHeadersRow();
+    for(std::size_t i=0;i<DatasetFeatureNames.size();++i) {
+      const auto feature=static_cast<DatasetFeature>(i);
+      const auto capability=AssessFeature(feature,input,context);
+      const bool adas_demo=feature==DatasetFeature::Adas&&!capability.accepts_dataset();
+      const bool find_dataset=!capability.accepts_dataset()&&!adas_demo;
+      ImGui::PushID(int(i));
+      ImGui::TableNextRow();
+      ImGui::TableSetColumnIndex(0);ImGui::TextWrapped("%s",FeatureName(feature));
+      ImGui::TableSetColumnIndex(1);CapabilityBadge(capability.status);
+      ImGui::TableSetColumnIndex(2);ImGui::TextWrapped("%s",capability.detail.c_str());
+      ImGui::TableSetColumnIndex(3);
+      ImGui::BeginDisabled(s.busy&&!find_dataset);
+      const char* label=adas_demo?"Open ADAS demo":find_dataset?"Find dataset":
+        feature==DatasetFeature::Grid?"Open grid tools":"Open tool";
+      if(ImGui::SmallButton(label)) {
+        if(adas_demo)OpenSyntheticFeature(u,backend,s,DatasetFeature::Adas);
+        else if(find_dataset)ShowDatasetPicker(u,PurposeFor(feature),true);
+        else {
+          OpenFeatureWorkspace(u,backend,s,feature);
+          u.open_feature_guide=false;
+        }
+      }
+      ImGui::EndDisabled();
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  ImGui::PopStyleVar();
 }
 
 void DatasetDownloadStatus(const DatasetDownloadSnapshot& download,DatasetDownload& downloader,
@@ -1776,11 +2053,32 @@ void DatasetStorageSettings(Ui& u,StudioSettings& settings,bool downloading) {
 
 void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& settings,DatasetDownload& downloader,
                     const DatasetDownloadSnapshot& download,const std::vector<Json>& datasets) {
-  const int destination=DatasetDestination(u.dataset_purpose);
-  const auto action=u.dataset_purpose==DatasetPurpose::Stereo?
-    std::optional(RecordingAction::Stereo):std::nullopt;
   const auto current_path=Field(s.source,"input_path");
-  const auto open_recording=[&](const std::string& path){OpenDataset(u,backend,s,path,destination,action);};
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Find datasets for");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(std::min(245.f,ImGui::GetContentRegionAvail().x));
+  if(ImGui::BeginCombo("##DatasetPurpose",PurposeLabel(u.dataset_purpose))) {
+    for(int i=0;i<int(DatasetPurpose::Count);++i) {
+      const auto purpose=static_cast<DatasetPurpose>(i);
+      if(ImGui::Selectable(PurposeLabel(purpose),u.dataset_purpose==purpose)&&purpose!=u.dataset_purpose) {
+        u.dataset_purpose=purpose;
+        u.dataset_selection=-1;
+        u.dataset_recording_path.clear();
+        u.show_catalog=false;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  const auto feature=PurposeFeature(u.dataset_purpose);
+  const auto current_tools=DatasetTools(s);
+  const ToolContext example_tools{current_tools.detector,current_tools.segmenter};
+  const auto open_recording=[&](const std::string& path){OpenDataset(u,backend,s,path,-1,{},feature);};
+  const auto use_current=[&] {
+    if(feature)OpenFeatureWorkspace(u,backend,s,*feature);
+    u.open_data_panel=false;
+  };
+  const auto current_label=feature?"Use for selected tool":"Use current dataset";
   const float header_end=ImGui::GetCursorScreenPos().x+ImGui::GetContentRegionAvail().x;
   const auto tab=[](const char* label,bool selected) {
     if(selected)ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});
@@ -1796,7 +2094,7 @@ void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& set
   if(ImGui::Button("Import"))ImGui::OpenPopup("Dataset import");
   const float import_right=ImGui::GetItemRectMax().x;
   if(ImGui::BeginPopup("Dataset import")) {
-#ifdef _WIN32
+#if defined(_WIN32)||defined(__APPLE__)
     if(ImGui::MenuItem("Open file"))open_recording(BrowseForDataset(false,u.settings_error).u8string());
     if(ImGui::MenuItem("Open folder"))open_recording(BrowseForDataset(true,u.settings_error).u8string());
 #endif
@@ -1855,15 +2153,15 @@ void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& set
     return false;
   };
   const auto example_status=[&](const Json& entry,std::size_t i) -> std::string {
-    if(example_ready(i))return example_current(entry)?"Current":"Ready";
-    if(!entry.contains("sampler"))return "Official source";
+    if(example_ready(i))return example_current(entry)?"Current":"On disk";
+    if(!entry.contains("sampler"))return "Reference";
     const auto bytes=entry.value("download_estimate_bytes",std::uint64_t(0));
     return bytes?DownloadSize(bytes):"Download";
   };
   const auto entry_at=[&](std::size_t i)->const Json&{return u.show_examples?datasets[i]:recordings.at(i);};
 
   std::vector<std::size_t> visible;
-  std::optional<std::size_t> selected,current;
+  std::optional<std::size_t> selected,current,suggested,on_disk;
   for(std::size_t i=0,count=u.show_examples?datasets.size():recordings.size();i<count;++i) {
     const auto& entry=entry_at(i);
     const auto path=Field(entry,"path");
@@ -1874,20 +2172,23 @@ void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& set
         Field(entry,u.show_examples?"id":"path"),u.dataset_search))continue;
     if(u.show_examples) {
       if(!ExampleFitsDatasetPurpose(entry,u.dataset_purpose))continue;
-      if(!example_ready(i)&&!entry.contains("sampler")&&!(show_reference_option&&u.show_catalog))continue;
+      if(!example_ready(i)&&!entry.contains("sampler")&&!feature&&!(show_reference_option&&u.show_catalog))continue;
       if(int(i)==u.dataset_selection)selected=i;
       if(example_current(entry))current=i;
+      if(DatasetText(entry,"id")==SuggestedDataset(u.dataset_purpose))suggested=i;
+      if(!on_disk&&example_ready(i))on_disk=i;
     } else {
-      if((u.dataset_purpose==DatasetPurpose::Perception||u.dataset_purpose==DatasetPurpose::Sequence||
-          u.dataset_purpose==DatasetPurpose::Stereo||
-          u.dataset_purpose==DatasetPurpose::Surround)&&
-         std::string_view(SavedDatasetCompatibility(entry,u.dataset_purpose))=="Other workspace")continue;
+      if(std::string_view(SavedDatasetCompatibility(entry,u.dataset_purpose))=="Other workspace")continue;
       if(path==u.dataset_recording_path)selected=i;
       if(path==current_path)current=i;
     }
     visible.push_back(i);
   }
-  if(!selected&&!visible.empty())selected=current.value_or(visible.front());
+  if(!selected&&!visible.empty()) {
+    if(current)selected=current;
+    else if(suggested&&example_ready(*suggested))selected=suggested;
+    else selected=on_disk.value_or(suggested.value_or(visible.front()));
+  }
 
   const bool side_by_side=ImGui::GetContentRegionAvail().x>=605.f;
   const float row_height=ImGui::GetTextLineHeightWithSpacing();
@@ -1924,17 +2225,12 @@ void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& set
     if(!u.show_examples) {
       const auto path=Field(entry,"path");
       const auto name=SavedDatasetLabel(entry);
-      const auto frame_count=entry.find("frames");
-      const auto frames=frame_count!=entry.end()&&frame_count->is_number_integer()?frame_count->get<int>():0;
-      const auto format=DatasetFormatLabel(Field(entry,"format"));
       ImGui::TextWrapped("%s",name.c_str());
-      Muted(std::string(format)+(frames>0?"  /  "+std::to_string(frames)+" frames":""));
-      Muted(path);
       const bool current=path==current_path;
       const bool missing=!current&&SavedDatasetMissing(path);
-      ImGui::BeginDisabled(!current&&(s.busy||missing));
-      if(ImGui::Button(current?"Use current dataset":missing?"Missing recording":"Open recording")) {
-        if(current)u.open_data_panel=false;
+      ImGui::BeginDisabled(s.busy||missing);
+      if(PrimaryButton(current?current_label:missing?"Missing recording":"Open recording")) {
+        if(current)use_current();
         else open_recording(path);
       }
       ImGui::EndDisabled();
@@ -1947,6 +2243,12 @@ void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& set
         catch(const std::exception& e){u.settings_error=e.what();}
       }
       if(ImGui::IsItemHovered())ImGui::SetTooltip("Keeps the files on disk");
+      DatasetCapabilityDetails(current?DatasetInput::FromSource(s.source):SavedDatasetInput(entry),
+        current?current_tools:example_tools,feature);
+      if(ImGui::TreeNode("File location")) {
+        Muted(path);
+        ImGui::TreePop();
+      }
       return;
     }
 
@@ -1960,13 +2262,13 @@ void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& set
       const auto suggested=std::min(entry.value("download_budget_bytes",std::uint64_t(0)),MaxDatasetDownloadBytes);
       const bool one_time_budget=!available&&suggested>settings.download_max_bytes;
       const bool current=available&&example_current(entry);
-      const char* label=current?"Use current dataset":available?"Open example":"Download and open";
-      ImGui::BeginDisabled(!current&&(s.busy||download.active));
+      const char* label=current?current_label:available?"Open example":"Download and open";
+      ImGui::BeginDisabled(s.busy||(!current&&download.active));
       ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});
       if(ImGui::Button(label)) {
-        if(current)u.open_data_panel=false;
-        else OpenExample(u,backend,s,entry,settings,downloader,destination,action,
-                         one_time_budget?std::optional(suggested):std::nullopt);
+        if(current)use_current();
+        else OpenExample(u,backend,s,entry,settings,downloader,-1,{},
+                         one_time_budget?std::optional(suggested):std::nullopt,feature);
       }
       ImGui::PopStyleColor();
       ImGui::EndDisabled();
@@ -1975,6 +2277,9 @@ void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& set
       if(!homepage.empty()&&ImGui::Button("Copy source link"))ImGui::SetClipboardText(homepage.c_str());
       Muted("Get the files from the official source, then use Import.");
     }
+    const bool current=available&&example_current(entry);
+    DatasetCapabilityDetails(current?DatasetInput::FromSource(s.source):DatasetInput::FromExample(entry),
+      current?current_tools:example_tools,feature);
     if(ImGui::TreeNode("Source details")) {
       const auto notes=Field(entry,"notes");
       const auto license=Field(entry,"license");
@@ -1988,8 +2293,11 @@ void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& set
 
   if(visible.empty()) {
     if(u.dataset_search[0])Muted("No datasets match your search.");
-    else if(u.show_examples)Muted("No examples for this workspace.");
-    else Muted("Use Import to open a recording, or choose an example.");
+    else if(u.show_examples)Muted("No examples for the selected tool.");
+    else {
+      Muted(feature?"No compatible recordings saved for this tool.":"Use Import to open a recording.");
+      if(ImGui::Button("See compatible examples"))u.show_examples=true;
+    }
   } else if(side_by_side&&ImGui::BeginTable("DatasetSelection",2,ImGuiTableFlags_BordersInnerV)) {
     ImGui::TableSetupColumn("List",ImGuiTableColumnFlags_WidthStretch,1.5f);
     ImGui::TableSetupColumn("Details",ImGuiTableColumnFlags_WidthStretch,1.f);
@@ -2002,7 +2310,13 @@ void DatasetLibrary(Ui& u,Backend& backend,const Snapshot& s,StudioSettings& set
     draw_rows();
     draw_details();
   }
+  if(feature==DatasetFeature::BoxAnnotations&&u.show_examples) {
+    ImGui::BeginDisabled(s.busy);
+    if(ImGui::SmallButton("Try synthetic 3D boxes"))OpenSyntheticFeature(u,backend,s,*feature);
+    ImGui::EndDisabled();
+  }
   if(!u.settings_error.empty())ImGui::TextWrapped("%s",u.settings_error.c_str());
+  if(u.show_examples&&!visible.empty())Muted("On disk means the example has downloaded. Select it to check its tools.");
   DatasetStorageSettings(u,settings,download.active);
 }
 void Models(Ui&u,Backend&backend,const Snapshot&s) {
@@ -2165,15 +2479,15 @@ int main(int argc,char**argv) {
 #endif
     std::string input,scenario="drive",auto_vo,screenshot,initial_view="rgb",initial_model="annotation",dataset_cache_arg,download_dataset,scene_input,rgbd_input,tracker_method="off";
     int quit_after=0,start_frame=0,run_frames=100,preview_width=960,download_limit_mb=0,map_frames=4,map_start=0,localize_index=-1;
-    bool odometry=false,library=false,dataset_library=false,model_library=false,surround=false,explicit_demo=false,workbench=false,nav_demo=false,runtime_check=false,explicit_view=false,avm_calibration_view=false;
+    bool odometry=false,library=false,dataset_library=false,model_library=false,surround=false,explicit_demo=false,workbench=false,nav_demo=false,runtime_check=false,explicit_view=false,avm_calibration_view=false,guide_view=false;
     for(int i=1;i<argc;++i) {
       std::string a=argv[i];auto value=[&]{if(i+1>=argc)throw std::runtime_error("Missing argument after "+a);return std::string(argv[++i]);};
-      if(a=="--help"){std::cout<<"vision_studio [--version] [--runtime-check] [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view workbench|surround|odometry|motion|quality|stereo|segmentation|detection|rgb|library|datasets|models|surround-calibration] [--preview-width 320..1920] [--model MODEL_ID] [--tracker2d off|iou|kalman_iou] [--scene PATH] [--map-recording PATH --map-start N --map-frames N --localize-frame N] [--nav-demo] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1.."<<MaxDatasetDownloadMb<<"] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
+      if(a=="--help"){std::cout<<"vision_studio [--version] [--runtime-check] [--demo] [--input PATH] [--scenario drive|lead_departure|rear_approach] [--frame N] [--auto-vo orb_vo|klt_vo] [--frames N] [--view workbench|surround|odometry|motion|quality|stereo|segmentation|detection|rgb|library|datasets|models|compatibility|surround-calibration] [--preview-width 320..1920] [--model MODEL_ID] [--tracker2d off|iou|kalman_iou] [--scene PATH] [--map-recording PATH --map-start N --map-frames N --localize-frame N] [--nav-demo] [--download-dataset ID] [--dataset-cache PATH] [--download-max-mb 1.."<<MaxDatasetDownloadMb<<"] [--screenshot PATH.ppm] [--quit-after N]\n";return 0;}
       if(a=="--version"){std::cout<<"Vision Studio " STUDIO_VERSION "\n";return 0;}
       if(a=="--runtime-check"){runtime_check=true;continue;}
       if(a=="--input")input=value();else if(a=="--scenario")scenario=value();else if(a=="--frame")start_frame=std::stoi(value());
       else if(a=="--auto-vo")auto_vo=value();else if(a=="--frames")run_frames=std::max(2,std::stoi(value()));
-      else if(a=="--view"){explicit_view=true;auto v=value();odometry=v=="odometry";library=v=="library";dataset_library=v=="datasets";model_library=v=="models";surround=v=="surround"||v=="surround-calibration";avm_calibration_view=v=="surround-calibration";workbench=v=="workbench";initial_view=surround?"surround":v=="segmentation"||v=="detection"||v=="motion"||v=="quality"||v=="stereo"?v:"rgb";}
+      else if(a=="--view"){explicit_view=true;auto v=value();odometry=v=="odometry";library=v=="library";dataset_library=v=="datasets";model_library=v=="models";surround=v=="surround"||v=="surround-calibration";avm_calibration_view=v=="surround-calibration";workbench=v=="workbench";guide_view=v=="compatibility";initial_view=surround?"surround":v=="segmentation"||v=="detection"||v=="motion"||v=="quality"||v=="stereo"?v:"rgb";}
       else if(a=="--preview-width")preview_width=std::clamp(std::stoi(value()),320,1920);
       else if(a=="--segmentation-model"||a=="--model")initial_model=value();
       else if(a=="--download-dataset")download_dataset=value();
@@ -2255,7 +2569,8 @@ int main(int argc,char**argv) {
     glfwSetDropCallback(window,[](GLFWwindow*w,int count,const char**paths) {
       if(count<=0)return;
       auto& context=*static_cast<DropContext*>(glfwGetWindowUserPointer(w));
-      OpenDataset(context.ui,context.backend,*context.backend.Get(),paths[0]);
+      const auto feature=context.ui.open_data_panel?PurposeFeature(context.ui.dataset_purpose):std::nullopt;
+      OpenDataset(context.ui,context.backend,*context.backend.Get(),paths[0],-1,{},feature);
     });
     u.avm_calibration=avm_calibration_view;
     const bool has_local_recording=std::any_of(settings.recent.begin(),settings.recent.end(),[&](const Json& recording) {
@@ -2266,10 +2581,10 @@ int main(int argc,char**argv) {
     });
     u.show_examples=dataset_library||!has_local_recording||!download_dataset.empty();
     u.open_data_panel=dataset_library||!download_dataset.empty();
+    u.open_feature_guide=guide_view;
     std::snprintf(u.work_path,sizeof(u.work_path),"%s",scene_input.c_str());
     std::snprintf(u.dataset_folder,sizeof(u.dataset_folder),"%s",settings.dataset_cache.u8string().c_str());
     u.download_budget_mb=int(settings.download_max_bytes/1'000'000);u.settings_error=settings.warning;
-    for(std::size_t i=0;i<datasets.size();++i)if(datasets[i].value("default_dataset",false))u.dataset_selection=int(i);
     if(!download_dataset.empty()) {
       const auto entry=std::find_if(datasets.begin(),datasets.end(),[&](const Json&e){return Field(e,"id")==download_dataset&&e.contains("sampler");});
       if(entry==datasets.end())throw std::runtime_error("Dataset has no automatic downloader: "+download_dataset);
@@ -2278,7 +2593,10 @@ int main(int argc,char**argv) {
     }
     u.view=surround?3:initial_view=="segmentation"?1:initial_view=="detection"?2:initial_view=="motion"?4:initial_view=="quality"?5:initial_view=="stereo"?6:0;
     u.flow_method=initial_model=="flow_dis";u.tracker_2d=tracker_method=="kalman_iou"?2:tracker_method=="iou"?1:0;
-    if(localize_index>=0)u.localization_frame=localize_index;
+    if(localize_index>=0) {
+      u.localization_frame=localize_index;
+      u.open_localization=true;
+    }
     u.avm_mode=initial_model=="avm_feather_gain"?1:initial_model=="avm_hard"?2:initial_model=="avm_coverage"?3:initial_model=="avm_undistorted"?4:0;
     u.model=initial_model=="pphumanseg"?1:initial_model=="deeplabv3_mobilenet"?2:initial_model=="segformer_b0_cityscapes"?3:initial_model=="twinlitenet"?4:0;
     u.detector=initial_model=="yolox_s";u.limit=run_frames;
@@ -2300,11 +2618,13 @@ int main(int argc,char**argv) {
           if(!direct_request||!download.complete) {
             u.download_destination=-1;
             u.download_action.reset();
+            u.download_feature.reset();
           }
         }
       }
       if(!u.pending_download_open.empty()&&!s.busy) {
-        if(download_dataset.empty())OpenDataset(u,backend,s,u.pending_download_open.u8string(),u.download_destination,u.download_action);
+        if(download_dataset.empty())
+          OpenDataset(u,backend,s,u.pending_download_open.u8string(),u.download_destination,u.download_action,u.download_feature);
         else {
           backend.Open(u.pending_download_open.u8string());u.playing=false;
           u.page=odometry?1:0;u.open_data_panel=false;
@@ -2312,6 +2632,7 @@ int main(int argc,char**argv) {
         u.pending_download_open.clear();
         u.download_destination=-1;
         u.download_action.reset();
+        u.download_feature.reset();
         continue;
       }
       if(!s.busy&&s.error.empty()&&!s.source.empty()&&u.remembered_generation!=s.source_generation) {
@@ -2328,8 +2649,10 @@ int main(int argc,char**argv) {
           u.needs_frame=u.view||!u.overlays||u.preview_width!=960;
         }
         const bool opened_in_ui=u.route_dataset&&u.dataset_open_generation!=s.source_generation&&s.error.empty();
+        const auto chosen_feature=opened_in_ui?u.opened_feature:std::nullopt;
         if(opened_in_ui) {
-          if(u.open_action&&!RecordingActionUnavailable(*u.open_action,s))
+          if(chosen_feature)OpenFeatureWorkspace(u,backend,s,*chosen_feature);
+          else if(u.open_action&&RecordingActionUnavailable(*u.open_action,s).empty())
             RunRecordingAction(u,backend,s,*u.open_action);
           else if(u.dataset_origin_page==7)ShowInputIn(u,7,0);
           else if(u.dataset_origin_page==1)ShowInputIn(u,1,0);
@@ -2341,18 +2664,27 @@ int main(int argc,char**argv) {
           } else ShowInputIn(u,0,u.view==3||!PerceptionPreviewSupported(u.view,s)?0:u.view);
           u.model_after_open.clear();
           u.open_action.reset();
+          u.opened_feature.reset();
           u.open_data_panel=false;
           u.route_dataset=false;
         }
         if(s.error.empty()) {
           if(IsSurround(s)) {
             u.view=3;u.needs_frame=true;
-            if(u.page==0)u.page=6;
+            if(u.page==0&&!chosen_feature)u.page=6;
           } else if(u.view==3) {
             u.view=0;u.needs_frame=true;
           }
           if(u.page==0&&u.view==1&&u.model==0&&!HasAnnotationMasks(s))u.model=1;
-          if(opened_in_ui&&u.page==0&&u.view==4)QueuePerceptionFrame(u,backend,s);
+          if(u.page==0&&!IsSurround(s)&&!chosen_feature) {
+            if(auto issue=PerceptionInputIssue(u.view,s)) {
+              if(!opened_in_ui&&quit_after>0)throw std::runtime_error(*issue);
+              u.needs_frame=false;
+            } else if(u.view==4&&!u.pending_ticket) {
+              if(!opened_in_ui&&start_frame<=0)start_frame=1;
+              else if(opened_in_ui)QueuePerceptionFrame(u,backend,s);
+            }
+          }
         }
       }
       if(u.pending_ticket&&s.frame_ticket>=u.pending_ticket)u.pending_ticket=0;
@@ -2360,12 +2692,20 @@ int main(int argc,char**argv) {
         u.playing=false;u.pending_ticket=0;
         if(u.route_dataset&&u.dataset_open_generation!=s.source_generation)u.route_dataset=false;
       }
-      if((u.page==5||(u.page==0&&!s.source.empty()&&!IsSurround(s)))&&!s.busy&&!u.models_requested) {
+      if((u.open_data_panel||u.open_feature_guide||u.page==5||(u.page==0&&!s.source.empty()&&!IsSurround(s)))&&
+          !s.busy&&!u.models_requested) {
         backend.Models();
         u.models_requested=true;
       }
       if(!s.busy&&!s.source.empty()&&(download_dataset.empty()||(download.complete&&Field(s.source,"input_path")==download.result_path.u8string()))) {
-        if(!frame_requested&&start_frame>0){u.Request(backend,s,std::clamp(start_frame,0,s.source.value("count",1)-1));frame_requested=true;u.needs_frame=false;}
+        if(!frame_requested&&start_frame>0) {
+          const auto index=std::clamp(start_frame,0,s.source.value("count",1)-1);
+          if(u.page==0&&!PerceptionPreviewSupported(u.view,s))
+            u.pending_ticket=backend.Frame(index,u.overlays,"rgb","annotation",s.source_generation,u.preview_width);
+          else u.Request(backend,s,index);
+          frame_requested=true;
+          u.needs_frame=false;
+        }
         else if(!vo_requested&&!auto_vo.empty()&&!u.pending_ticket){backend.Run(auto_vo,run_frames,u.View(),u.Model(),u.overlays,u.preview_width,tracker_method);vo_requested=true;u.needs_frame=false;}
         else if(u.needs_frame&&!u.pending_ticket){u.Frame(backend,s);u.needs_frame=false;}
         else if(workbench_start_task&&!work_requested&&!u.pending_ticket) {
@@ -2395,9 +2735,15 @@ int main(int argc,char**argv) {
       ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
       ImGui::Begin("Vision Studio shell",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
       WorkspaceTabs(u,s);
-#ifdef _WIN32
-      if(!s.busy&&ImGui::Shortcut(ImGuiMod_Ctrl|ImGuiKey_O))
-        OpenDataset(u,backend,s,BrowseForDataset(false,u.settings_error).u8string());
+#if defined(_WIN32)||defined(__APPLE__)
+#ifdef __APPLE__
+      constexpr auto open_shortcut=ImGuiMod_Super|ImGuiKey_O;
+#else
+      constexpr auto open_shortcut=ImGuiMod_Ctrl|ImGuiKey_O;
+#endif
+      if(!s.busy&&ImGui::Shortcut(open_shortcut))
+        OpenDataset(u,backend,s,BrowseForDataset(false,u.settings_error).u8string(),-1,{},
+          u.open_data_panel?PurposeFeature(u.dataset_purpose):std::nullopt);
 #endif
       const bool has_timeline=s.source.value("count",0)>1&&((u.page==0&&!IsSurround(s))||
         (u.page==1&&SupportsOdometry(s))||(u.page==6&&IsSurround(s)));
@@ -2413,7 +2759,13 @@ int main(int argc,char**argv) {
       else if(u.page==7)WorkbenchPanel(u,backend,s,*renderer,datasets,settings,downloader,download);
       else if(u.page==1&&!SupportsOdometry(s)) {
         ImGui::SeparatorText("Camera trajectory");
-        Muted("Estimate where a camera moved using consecutive frames.");
+        const auto input=DatasetInput::FromSource(s.source);
+        Muted(AssessFeature(DatasetFeature::Trajectory,input).detail);
+        if(input.mapping) {
+          ImGui::BeginDisabled(s.busy);
+          if(PrimaryButton("Open metric camera trajectory"))OpenFeatureWorkspace(u,backend,s,DatasetFeature::Map3D);
+          ImGui::EndDisabled();
+        }
         ExampleButton(u,backend,s,datasets,settings,downloader,download,DrivingExampleId,
           "Try driving trajectory","A sequence of 120 camera frames. Downloads about 120 MB if needed.",1,RecordingAction::Odometry);
         SameLineIfFits("Choose dataset");
@@ -2423,6 +2775,7 @@ int main(int argc,char**argv) {
       } else if(u.page==0&&(s.source.empty()||IsSurround(s))) {
         ImGui::SeparatorText("Perception");
         if(IsSurround(s)) {
+          if(!u.feature_notice.empty())Muted(u.feature_notice);
           Muted("The current dataset has four calibrated cameras for Surround View.");
           if(PrimaryButton("Open Surround View"))ShowInputIn(u,6,3);
           SameLineIfFits("Choose camera dataset");
@@ -2433,6 +2786,11 @@ int main(int argc,char**argv) {
           SameLineIfFits("Try driving example");
           ExampleButton(u,backend,s,datasets,settings,downloader,download,DrivingExampleId,
             "Try driving example","A sequence of 120 camera frames. Downloads about 120 MB if needed.",0,RecordingAction::Preview);
+          ImGui::SeparatorText("Start with a tool");
+          for(const auto purpose:{DatasetPurpose::Detection,DatasetPurpose::Stereo,DatasetPurpose::Mapping,DatasetPurpose::Surround}) {
+            if(purpose!=DatasetPurpose::Detection)SameLineIfFits(PurposeLabel(purpose));
+            if(ImGui::Button(PurposeLabel(purpose)))ShowDatasetPicker(u,purpose,true);
+          }
         }
       } else if(u.page==0) {
         PerceptionPanel(u,backend,s,*renderer,body);
@@ -2466,20 +2824,23 @@ int main(int argc,char**argv) {
       if(!s.error.empty())ImGui::TextColored({1,.48f,.43f,1},"%s",s.error.c_str());
       else if(s.busy)Muted(s.status);
       ImGui::End();
+      if(u.open_feature_guide) {
+        ImGui::SetNextWindowPos({io.DisplaySize.x*.5f,io.DisplaySize.y*.5f},ImGuiCond_Appearing,{.5f,.5f});
+        ImGui::SetNextWindowSize({std::min(1070.f,io.DisplaySize.x-24.f),std::min(664.f,io.DisplaySize.y-36.f)},ImGuiCond_Always);
+        if(ImGui::Begin("What can I run?",&u.open_feature_guide,
+            ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoCollapse))
+          DatasetFeatureGuide(u,backend,s,datasets);
+        ImGui::End();
+      }
       if(u.open_data_panel) {
-        const float width=std::min(740.f,io.DisplaySize.x-24.f);
-        const float preferred_height=u.show_import_path||download.active?600.f:520.f;
+        const float width=std::min(810.f,io.DisplaySize.x-24.f);
+        const float preferred_height=u.show_import_path||download.active?640.f:570.f;
         const float height=std::min(preferred_height,std::max(160.f,u.open_data_anchor.y-70.f));
         ImGui::SetNextWindowPos({u.open_data_anchor.x,u.open_data_anchor.y-6.f},ImGuiCond_Always,{0.f,1.f});
         ImGui::SetNextWindowSize({width,height},ImGuiCond_Always);
         if(u.focus_data_panel){ImGui::SetNextWindowFocus();u.focus_data_panel=false;}
-        const char* picker_title=u.dataset_purpose==DatasetPurpose::Mapping?"Datasets for 3D Map###OpenData":
-          u.dataset_purpose==DatasetPurpose::Odometry?"Datasets for Camera Trajectory###OpenData":
-          u.dataset_purpose==DatasetPurpose::Sequence?"Camera sequences###OpenData":
-          u.dataset_purpose==DatasetPurpose::Stereo?"Stereo datasets###OpenData":
-          u.dataset_purpose==DatasetPurpose::Perception?"Camera datasets###OpenData":
-          u.dataset_purpose==DatasetPurpose::Surround?"Datasets for Surround View###OpenData":"Datasets###OpenData";
-        if(ImGui::Begin(picker_title,&u.open_data_panel,ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoSavedSettings))
+        if(ImGui::Begin("Datasets###OpenData",&u.open_data_panel,
+            ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoCollapse))
           DatasetLibrary(u,backend,s,settings,downloader,download,datasets);
         ImGui::End();
       }
@@ -2489,7 +2850,7 @@ int main(int argc,char**argv) {
       const bool requested_run_ready=auto_vo.empty()||(vo_requested&&!s.runs->empty()&&s.runs->back().complete);
       const bool requested_download_ready=download_dataset.empty()||(download.complete&&!download.active&&
         Field(s.source,"input_path")==download.result_path.u8string());
-      if((s.pixels||dataset_home)&&!s.busy&&!u.pending_ticket&&!u.needs_frame&&s.error.empty()&&requested_frame_ready&&requested_run_ready&&requested_download_ready&&s.workspace_revision>=std::uint64_t(expected_workspace)&&(!model_library||!s.models.empty()))++ready_frames;else ready_frames=0;
+      if((s.pixels||dataset_home)&&!s.busy&&!u.pending_ticket&&!u.needs_frame&&s.error.empty()&&requested_frame_ready&&requested_run_ready&&requested_download_ready&&s.workspace_revision>=std::uint64_t(expected_workspace)&&(!(model_library||guide_view)||!s.models.empty()))++ready_frames;else ready_frames=0;
       if(quit_after>0&&ready_frames>=quit_after) {
         if(!screenshot.empty())renderer->Screenshot(screenshot,w,h);
         glfwSetWindowShouldClose(window,GL_TRUE);

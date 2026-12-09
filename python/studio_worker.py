@@ -285,7 +285,10 @@ class Engine:
             # This row is also owned by vo.rows; reports keep the exact
             # rule outputs from ordered replay, with their explicit GT source.
             result["pose"]["events"]=result["events"]
-        needs_pixel_tracking=requested_view=="detection" and r.get("tracker_2d","off")!="off"
+        tracking_issue = ("independent_images" if getattr(self.source,"independent_images",False)
+                          else "nonconsecutive_frames" if getattr(self.source,"consecutive_frames",None) is False
+                          else "single_frame" if self.source.count<2 else "")
+        needs_pixel_tracking=requested_view=="detection" and r.get("tracker_2d","off")!="off" and not tracking_issue
         if not r.get("image",True) and not needs_pixel_tracking:
             result.update({"image_bytes":0,"performance":{"stages_ms":stages,
                 "worker_total_ms":(time.perf_counter()-started)*1000,"frame_cache_hit":frame_hit,
@@ -323,8 +326,12 @@ class Engine:
                     right,detail=self.source.secondary_frame(i)
                     if right is None or detail.get("rectified") is not True:
                         raise ValueError("Stereo depth needs matching rectified and synchronized camera inputs")
-                    image,information,_=stereo_depth(image,right,fx=detail.get("fx"),baseline_m=detail.get("baseline_m"),rectified=True,
-                        cx_left=detail.get("cx_left"),cx_right=detail.get("cx_right"))
+                    # Keep the default search for typical road sequences and
+                    # reduce it for smaller calibrated inputs.
+                    disparities=min(64,(image.shape[1]-6)//16*16)
+                    preview,information,_=stereo_depth(image,right,fx=detail.get("fx"),baseline_m=detail.get("baseline_m"),rectified=True,
+                        cx_left=detail.get("cx_left"),cx_right=detail.get("cx_right"),num_disparities=disparities)
+                    if information["available"]:image=preview
                     information["camera_pair"]=detail
                 information={**information,"cache_hit":False}
                 self.tool_cache.clear();self.tool_cache[key]=(image,information)
@@ -391,7 +398,7 @@ class Engine:
                 image=image.copy()
                 tracker_method=r.get("tracker_2d","off")
                 if tracker_method not in {"off","iou","kalman_iou"}:raise ValueError("Unknown pixel-space tracker")
-                if tracker_method!="off":
+                if tracker_method!="off" and not tracking_issue:
                     from studio_vision_tools import Tracker2D
                     tracker_key=(i,model,tracker_method)
                     if self.tracker_2d_key==tracker_key:
@@ -400,7 +407,6 @@ class Engine:
                     else:
                         if self.tracker_2d is None or self.tracker_2d_key is None or self.tracker_2d_key[1:]!=(model,tracker_method):
                             self.tracker_2d=Tracker2D(tracker_method)
-                        elif getattr(self.source,"independent_images",False):self.tracker_2d.reset("independent_images")
                         elif i!=self.tracker_2d_key[0]+1:self.tracker_2d.reset("preview_seek")
                         tracks,tracking=self.tracker_2d.update(detections,timestamp_ns)
                         tracking={**tracking,"cache_hit":False}
@@ -408,6 +414,8 @@ class Engine:
                     result["tracks_2d"],result["tracking_2d"]=tracks,tracking
                 else:
                     self.tracker_2d=None;self.tracker_2d_key=None;self.tracker_2d_result=None
+                    if tracker_method!="off":
+                        result["tracking_2d"]={"available":False,"state":"suppressed","reset_reason":tracking_issue}
                 for item in detections:
                     x0,y0,x1,y1=np.asarray(item["bbox_xyxy"],int)
                     cv2.rectangle(image,(x0,y0),(x1,y1),(88,224,255),2)

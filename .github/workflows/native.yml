@@ -108,6 +108,8 @@ jobs:
           test -s .cache/ci-models.ppm
           xvfb-run -a ./build/vision_studio --demo --view datasets --screenshot .cache/ci-datasets.ppm --quit-after 20
           test -s .cache/ci-datasets.ppm
+          xvfb-run -a ./build/vision_studio --demo --view compatibility --screenshot .cache/ci-compatibility.ppm --quit-after 20
+          test -s .cache/ci-compatibility.ppm
           .venv/bin/python tests/surround_fixture.py .cache/ci-surround-input
           xvfb-run -a ./build/vision_studio --input .cache/ci-surround-input --view surround --model avm_feather_gain --screenshot .cache/ci-surround.ppm --quit-after 20
           test -s .cache/ci-surround.ppm
@@ -129,6 +131,7 @@ jobs:
             .cache/ci-startup.ppm
             .cache/ci-models.ppm
             .cache/ci-datasets.ppm
+            .cache/ci-compatibility.ppm
             .cache/ci-surround.ppm
             .cache/ci-scene.ppm
             .cache/ci-navigation.ppm

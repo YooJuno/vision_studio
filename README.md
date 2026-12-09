@@ -14,7 +14,11 @@
 
 ## 데이터셋에서 시작
 
-앱을 시작할 때 마지막 녹화가 디스크에 남아 있으면 다시 엽니다. 화면 하단 **Dataset**으로 데이터셋 창을 엽니다. 열린 녹화가 없으면 버튼에 **Open dataset**이 표시됩니다. **My recordings**에서 최근에 열었던 녹화를 선택하고, **Examples**에서 예제를 검색합니다. 직접 준비한 데이터는 **Import → Open file** 또는 **Import → Open folder**로 엽니다.
+1. **기능부터 고르기**는 하단 **Dataset → Find datasets for**에서 시작합니다. **Examples**에서 호환 예제를 골라 열면 선택한 도구로 이동합니다. **Tools and requirements**에서 예제에 포함된 입력과 추가 준비를 확인할 수 있습니다.
+2. **녹화부터 열기**는 **My recordings**의 최근 녹화 또는 **Import**를 사용합니다. macOS와 Windows에서는 파일이나 폴더를 바로 고를 수 있습니다. 모든 플랫폼에서 경로 입력과 드래그 앤 드롭을 지원합니다.
+3. **지금 할 수 있는 기능 확인**은 하단 **What can I run?**을 누릅니다. 현재 녹화에 맞는 도구를 열거나 필요한 데이터셋을 찾을 수 있습니다.
+
+[기능별 데이터셋 호환성 표](docs/datasets.md#어떤-예제를-열면-되는지)에서 KITTI Raw·스테레오·Object, CamVid, TUM RGB·RGB-D, 4카메라 AVM 예제를 비교할 수 있습니다.
 
 ## 실행 화면과 설명
 
@@ -72,11 +76,11 @@ ORB/KLT 단안 VO는 상대 이동의 **arbitrary scale** 기준선이다. 별�
 
 ## 녹화에서 3D 지도 만들기
 
-**Mapping**에서 **3D Map**, **Camera Trajectory**, **Results**를 선택합니다. 카메라 뷰어에서 매핑 가능한 입력을 보고 있다면 하단 **Map recording**으로 같은 녹화의 **3D Map**을 엽니다. 매핑에 사용할 녹화가 없으면 **Try indoor mapping**으로 Redwood, **Try driving mapping**으로 KITTI 스테레오 예제를 열어 바로 지도를 만들 수 있습니다. 다른 입력은 **Choose dataset**에서 고릅니다.
+**Mapping**에서 **3D Map**, **Camera Trajectory**, **Results**를 선택합니다. 카메라 뷰어에서 매핑 가능한 입력을 보고 있다면 하단 **Map recording**으로 같은 녹화의 **3D Map**을 엽니다. 매핑에 사용할 녹화가 없으면 **Try indoor mapping**으로 Redwood, **Try driving mapping**으로 KITTI 스테레오 예제를 열어 바로 지도를 만들 수 있습니다. 다른 입력은 **Choose mapping dataset**에서 고릅니다.
 
 정합 RGB-D나 보정 스테레오 녹화에서 **Build 3D map**을 누릅니다. 기본으로 전체 프레임을 사용하고, 한 번에 최대 10,000프레임을 처리합니다. **Frame range**에서 **First / Last**를 지정하거나 **Use all**로 전체 범위를 다시 선택할 수 있습니다. 처리 결과의 점군과 궤적은 **Save map and trajectory**로 저장합니다.
 
-RGB-D 예제는 Redwood 5쌍, Fountain 키프레임 33쌍, 약 87초 동안 촬영한 실내 녹화 **TUM Freiburg 3 Long Office**의 정합 RGB-D 2,488쌍을 제공합니다. TUM 예제를 처음 열 때는 약 1.5 GB를 받습니다. 보정 스테레오 예제는 KITTI 0005의 16쌍·120쌍과 0009의 80쌍, 약 64.33초 길이의 0027 흑백 스테레오 620쌍을 제공합니다. Redwood의 처음 네 프레임으로 지도를 만들었다면 **Test relocalization**에서 제외한 4번 프레임을 질의할 수 있습니다.
+RGB-D 예제는 Redwood 5쌍, Fountain 키프레임 33쌍, 약 87초 동안 촬영한 실내 녹화 **TUM Freiburg 3 Long Office**의 정합 RGB-D 2,488쌍을 제공합니다. TUM 예제를 처음 열 때는 약 1.5 GB를 받습니다. 보정 스테레오 예제는 KITTI 0005의 16쌍·120쌍과 0009의 80쌍, 약 64.33초 길이의 0027 흑백 스테레오 620쌍을 제공합니다. Redwood의 처음 네 프레임으로 지도를 만들었다면 **Relocalization**에서 제외한 4번 프레임을 질의할 수 있습니다.
 
 ```sh
 ./build/vision_studio --download-dataset redwood_rgbd --download-max-mb 5

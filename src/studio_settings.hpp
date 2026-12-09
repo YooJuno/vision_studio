@@ -1,4 +1,5 @@
 #pragma once
+#include "dataset_capabilities.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -60,16 +61,15 @@ struct StudioSettings {
     std::filesystem::rename(temporary,file);warning.clear();
   }
   void Remember(const nlohmann::json&source) {
-    if(!source.is_object()||Flag(source,"synthetic")||!source.contains("input_path")||!source.at("input_path").is_string())return;
+    if(!source.is_object()||DatasetBool(source,"synthetic")||!source.contains("input_path")||!source.at("input_path").is_string())return;
     const auto path=source.at("input_path").get<std::string>();if(path.empty())return;
     const auto format=source.value("dataset_format","unknown");
-    const int count=source.value("count",0);
-    const bool mapping=count>=2&&(Flag(source,"rgbd_mapping_supported")||Flag(source,"stereo_mapping_supported"));
-    const bool odometry=count>=2&&format!="surround_avm"&&Flag(source,"vo_supported",true);
+    const auto input=DatasetInput::FromSource(source);
     auto updated=recent;
     RemoveRecording(updated,path);
-    updated.insert(updated.begin(),nlohmann::json{{"path",path},{"format",format},{"frames",count},
-      {"mapping_supported",mapping},{"odometry_supported",odometry}});
+    updated.insert(updated.begin(),nlohmann::json{{"path",path},{"format",format},{"frames",input.frames},
+      {"mapping_supported",input.mapping},{"odometry_supported",input.odometry},
+      {"input_profile",SaveDatasetInput(input)}});
     if(updated.size()>MaxSavedRecordings)updated.erase(updated.begin()+MaxSavedRecordings,updated.end());
     SaveRecordings(std::move(updated),path);
   }
@@ -82,10 +82,6 @@ struct StudioSettings {
   }
 
 private:
-  static bool Flag(const nlohmann::json&source,const char*key,bool fallback=false) {
-    const auto entry=source.find(key);
-    return entry==source.end()?fallback:entry->is_boolean()&&entry->get<bool>();
-  }
   static bool RemoveRecording(nlohmann::json&entries,const std::string&path) {
     const auto end=std::remove_if(entries.begin(),entries.end(),[&](const auto&entry){
       return entry.is_object()&&entry.contains("path")&&entry.at("path")==path;

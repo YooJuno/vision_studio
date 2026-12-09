@@ -345,9 +345,10 @@ class IndexedCameraSource:
         self.width,self.height=first.shape[1],first.shape[0]
         self.calibration=calibration
         self.source_manifest,_=read_source_manifest([self.root,self.root.parent])
+        self.consecutive_frames=self.source_manifest.get("consecutive_frames")
         self.k=calibration.k if calibration is not None else None
         self.calibration_source=calibration.path if calibration is not None else "unavailable: explicit calibration.json required"
-        self.vo_supported=self.k is not None and self.source_manifest.get("consecutive_frames") is not False
+        self.vo_supported=self.k is not None and self.consecutive_frames is not False
         self.vo_unavailable_reason=("Sparse example contains nonconsecutive camera frames; use a consecutive recording for VO"
             if self.source_manifest.get("consecutive_frames") is False else
             "A supported calibrated pinhole image is required for VO" if self.k is None else "")
